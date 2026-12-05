@@ -221,34 +221,44 @@ describe("elasticReindex", () => {
 		expect(elasticState.indices.delete).not.toHaveBeenCalled();
 	});
 
-	it("should not delete destination when alias swap fails", async () => {
-		elasticState.indices.updateAliases.mockRejectedValue(
-			new Error("timeout"),
-		);
-
-		await expect(
-			reindex.elasticReindex("old-index", {
-				mappings: testMappings,
-				suffix: "v2",
-			}),
-		).rejects.toThrow("timeout");
-
-		expect(elasticState.indices.delete).not.toHaveBeenCalled();
-	});
-
-	it("should not delete destination when swap is not acknowledged", async () => {
-		elasticState.indices.updateAliases.mockResolvedValue({
-			acknowledged: false,
+	describe.each([false, true])("with keepOldIndex=%s", (keepOldIndex) => {
+		beforeEach(() => {
+			elasticState.indices.putAlias.mockResolvedValue({ acknowledged: true });
 		});
 
-		await expect(
-			reindex.elasticReindex("old-index", {
-				mappings: testMappings,
-				suffix: "v2",
-			}),
-		).rejects.toThrow("Failed to swap");
+		it("should not delete destination when alias swap fails", async () => {
+			elasticState.indices.updateAliases.mockRejectedValue(
+				new Error("timeout"),
+			);
 
-		expect(elasticState.indices.delete).not.toHaveBeenCalled();
+			await expect(
+				reindex.elasticReindex("old-index", {
+					mappings: testMappings,
+					suffix: "v2",
+					keepOldIndex,
+				}),
+			).rejects.toThrow("timeout");
+
+			expect(elasticState.indices.updateAliases).toHaveBeenCalled();
+			expect(elasticState.indices.delete).not.toHaveBeenCalled();
+		});
+
+		it("should not delete destination when swap is not acknowledged", async () => {
+			elasticState.indices.updateAliases.mockResolvedValue({
+				acknowledged: false,
+			});
+
+			await expect(
+				reindex.elasticReindex("old-index", {
+					mappings: testMappings,
+					suffix: "v2",
+					keepOldIndex,
+				}),
+			).rejects.toThrow("Failed to swap");
+
+			expect(elasticState.indices.updateAliases).toHaveBeenCalled();
+			expect(elasticState.indices.delete).not.toHaveBeenCalled();
+		});
 	});
 
 	it("should clean up new index on failure during reindex", async () => {
