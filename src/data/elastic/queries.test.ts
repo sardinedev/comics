@@ -529,8 +529,9 @@ describe("updateReadingProgress", () => {
 	});
 
 	// `elasticState.update` is mocked: these tests verify the request/params/script
-	// contract sent to Elasticsearch and how its result maps to `applied`, not the
-	// real Painless comparison/state-transition semantics (which require a live ES).
+	// contract sent to Elasticsearch and how its result maps to `applied`. The
+	// behavior tests run the script through a JavaScript approximation of Painless
+	// (see `applyUpdateScript`); exact Painless semantics still require a live ES.
 	function updateRequest() {
 		return elasticState.update.mock.calls[0][0] as {
 			index: string;
@@ -583,6 +584,112 @@ describe("updateReadingProgress", () => {
 			/ctx\._source\.started_reading_at == null && params\.current_page > 0\) \{\s*\n\s*ctx\._source\.started_reading_at = params\.updated_at;/,
 		);
 	});
+
+	/**
+	 * Runs the sent Painless script against an in-memory document. The script
+	 * only uses syntax shared with JavaScript apart from `String.compareTo`, so
+	 * translating that one call is enough to exercise its real branching.
+	 */
+	function applyUpdateScript(source: Record<string, unknown>) {
+		const { script } = updateRequest();
+		const run = new Function(
+			"ctx",
+			"params",
+			"compare",
+			script.source.replace(
+				/([\w.]+)\.compareTo\(([\w.]+)\)/g,
+				"compare($1, $2)",
+			),
+		);
+		const ctx: { op?: string; _source: Record<string, unknown> } = {
+			_source: { ...source },
+		};
+		run(ctx, script.params, (a: string, b: string) =>
+			a < b ? -1 : a > b ? 1 : 0,
+		);
+		return ctx;
+	}
+
+	/** Shape of a freshly synced issue: sync never sets a page count. */
+	const newlyImported = {
+		issue_id: "issue-2",
+		reading_state: "unread",
+		current_page: 0,
+		is_favorite: false,
+	};
+
+	test("first page of a newly imported issue stores the archive page count", async () => {
+		elasticState.update.mockResolvedValue({ result: "updated" });
+
+		await queries.updateReadingProgress("issue-2", {
+			currentPage: 1,
+			totalPages: 24,
+			updatedAt: "2026-08-16T12:00:00.000Z",
+		});
+
+		const ctx = applyUpdateScript(newlyImported);
+		expect(ctx.op).toBeUndefined();
+		expect(ctx._source).toMatchObject({
+			current_page: 1,
+			issue_page_count: 24,
+			reading_state: "reading",
+			completed_at: null,
+			progress_updated_at: "2026-08-16T12:00:00.000Z",
+			started_reading_at: "2026-08-16T12:00:00.000Z",
+		});
+	});
+
+	test("reaching the last page marks the issue read with its page count", async () => {
+		elasticState.update.mockResolvedValue({ result: "updated" });
+
+		await queries.updateReadingProgress("issue-2", {
+			currentPage: 24,
+			totalPages: 24,
+			updatedAt: "2026-08-16T13:00:00.000Z",
+		});
+
+		const ctx = applyUpdateScript({
+			...newlyImported,
+			reading_state: "reading",
+			current_page: 12,
+			progress_updated_at: "2026-08-16T12:00:00.000Z",
+			started_reading_at: "2026-08-16T12:00:00.000Z",
+		});
+		expect(ctx._source).toMatchObject({
+			current_page: 24,
+			issue_page_count: 24,
+			reading_state: "read",
+			completed_at: "2026-08-16T13:00:00.000Z",
+			started_reading_at: "2026-08-16T12:00:00.000Z",
+		});
+	});
+
+	test.each([
+		["older", "2026-08-16T11:00:00.000Z"],
+		["duplicate", "2026-08-16T12:00:00.000Z"],
+	])(
+		"a %s update cannot overwrite newer progress or its page count",
+		async (_, updatedAt) => {
+			elasticState.update.mockResolvedValue({ result: "noop" });
+
+			await queries.updateReadingProgress("issue-2", {
+				currentPage: 3,
+				totalPages: 30,
+				updatedAt,
+			});
+
+			const stored = {
+				...newlyImported,
+				reading_state: "reading",
+				current_page: 12,
+				issue_page_count: 24,
+				progress_updated_at: "2026-08-16T12:00:00.000Z",
+			};
+			const ctx = applyUpdateScript(stored);
+			expect(ctx.op).toBe("noop");
+			expect(ctx._source).toEqual(stored);
+		},
+	);
 
 	test("maps an ES 'updated' result to applied: true with the request's timestamp", async () => {
 		elasticState.update.mockResolvedValue({ result: "updated" });
