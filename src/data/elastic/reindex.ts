@@ -1,9 +1,5 @@
-import {
-	elastic,
-	elasticCreateIndex,
-	elasticDeleteIndex,
-	elasticIndexExists,
-} from "./elastic";
+import type { estypes } from "@elastic/elasticsearch";
+import { elastic, elasticCreateIndex, elasticDeleteIndex } from "./elastic";
 import type { ElasticReindexOptions } from "./elastic.types";
 
 /** Reads the HTTP status from a client `ResponseError`, if Elasticsearch responded. */
@@ -13,41 +9,95 @@ function elasticErrorStatus(error: unknown): number | undefined {
 }
 
 /**
+ * Resolves the public name to the physical index that holds its data.
+ * A first migration starts from a physical index; later ones start from the
+ * alias that the previous migration left behind.
+ */
+async function resolveSource(
+	name: string,
+): Promise<{ physicalIndex: string; isAlias: boolean }> {
+	let resolved: estypes.IndicesResolveIndexResponse;
+	try {
+		resolved = await elastic.indices.resolveIndex({ name });
+	} catch (error) {
+		if (elasticErrorStatus(error) === 404) {
+			throw new Error(`Source index ${name} does not exist`);
+		}
+		throw error;
+	}
+
+	if (resolved.indices.some((index) => index.name === name)) {
+		return { physicalIndex: name, isAlias: false };
+	}
+	const alias = resolved.aliases.find((entry) => entry.name === name);
+	if (!alias) {
+		throw new Error(`Source index ${name} does not exist`);
+	}
+	const targets = [alias.indices].flat();
+	if (targets.length !== 1) {
+		throw new Error(
+			`Alias ${name} points to ${targets.length} indices (${targets.join(", ")}); expected exactly one`,
+		);
+	}
+	return { physicalIndex: targets[0], isAlias: true };
+}
+
+async function isWriteBlocked(index: string): Promise<boolean> {
+	const response = await elastic.indices.getSettings({
+		index,
+		name: "index.blocks.write",
+		flat_settings: true,
+	});
+	return String(response[index]?.settings?.["index.blocks.write"]) === "true";
+}
+
+/**
  * Reindex data from one index to another with new mappings.
  * Use this when you need to make breaking changes to the schema
  * (change field types, remove fields, modify analyzers).
  *
+ * `oldIndex` is the public name readers and writers use. It may be a physical
+ * index (first migration) or an alias to exactly one index (any later
+ * migration). Afterwards it is always an alias to `${oldIndex}_${suffix}`.
+ *
  * Steps:
- * 1. Validates source index exists
+ * 1. Resolves the public name to its physical source index
  * 2. Creates a new index with the new mappings
- * 3. Copies all documents from old index to new index
+ * 3. Copies all documents from the source index to the new index
  * 4. Validates document counts match
- * 5. Atomically swaps old index for new (delete + alias in one operation)
+ * 5. With keepOldIndex and a physical source: blocks writes on the source and
+ *    clones it to `${oldIndex}_old_${suffix}`, because the public name can
+ *    only become an alias once the physical index with that name is deleted
+ * 6. Atomically points the public name at the new index
  *
- * Version Conflicts:
- * The reindex operation uses `conflicts: "proceed"` which continues copying
- * documents even when version conflicts occur. This can happen when:
- * - Documents are being updated during the reindex operation
- * - Multiple reindex operations run concurrently
- * Version conflicts are logged but don't fail the operation. For critical
- * data consistency, ensure no writes occur during reindex.
+ * Writes during migration:
+ * Writes to the public name after step 3 starts are not copied to the new
+ * index, and `conflicts: "proceed"` skips documents that conflict during the
+ * copy. Matching counts do not prove that updates made in that window
+ * survived. Stop writers (the app's progress API and sync jobs) for the whole
+ * migration, then re-run the Mylar sync to catch up. See
+ * docs/DATA_SOURCES.md.
  *
- * Data Safety:
- * The atomic swap (step 5) uses updateAliases with both remove_index and add
- * actions together, so Elasticsearch applies both or neither. If you need to
- * keep the old index as a backup, set keepOldIndex=true.
+ * Preservation (keepOldIndex):
+ * - Physical source: the clone `${oldIndex}_old_${suffix}` keeps the old data.
+ *   It inherits the write block, so it stays a read-only snapshot.
+ * - Alias source: the previous physical index is kept as is, and the alias
+ *   `${oldIndex}_old_${suffix}` is added to it in the same atomic swap.
+ * Without keepOldIndex the previous physical index is deleted by the swap.
  *
  * Failure cleanup:
- * The destination index is deleted on failure only when this call created it:
+ * Only resources this call created or changed are rolled back:
  * - A failed create never deletes anything: the name may belong to a
  *   pre-existing index. A warning asks for a manual check.
- * - Failures while copying, validating, or creating the backup alias delete it.
+ * - A failed clone never deletes the backup name, for the same reason.
+ * - Other failures before the swap delete the new index and any backup
+ *   clone, and lift the write block if this call added it.
  * - A swap rejected by Elasticsearch (4xx other than 408, sent without client
- *   retries) deletes it. Any other swap failure (timeout, 5xx, connection
- *   error, unacknowledged) may have committed, so the destination and any
- *   backup alias are left in place and a warning asks for manual checks.
+ *   retries) rolls back the same way. Any other swap failure (timeout, 5xx,
+ *   connection error, unacknowledged) may have committed, so everything is
+ *   left in place and a warning asks for manual checks.
  *
- * @param oldIndex - The existing index to reindex from
+ * @param oldIndex - The public index name or alias to reindex from
  * @param options - Reindex configuration options
  *
  * @example
@@ -67,17 +117,22 @@ export async function elasticReindex(
 	const timestampMs = Date.now();
 	const indexSuffix = suffix ?? timestampMs.toString();
 	const newIndex = `${oldIndex}_${indexSuffix}`;
+	const backupName = `${oldIndex}_old_${indexSuffix}`;
 
 	// "creating": ownership unproven; never delete.
 	// "created": destination is owned by this call and safe to delete on failure.
 	// "swapping": swap may have committed unless Elasticsearch rejected it.
 	let phase: "init" | "creating" | "created" | "swapping" = "init";
+	// Same ownership rule for the backup clone of a physical source.
+	let backup: "none" | "cloning" | "cloned" = "none";
+	let writeBlockAdded = false;
 
 	try {
-		// Step 1: Validate source index exists
-		const sourceExists = await elasticIndexExists(oldIndex);
-		if (!sourceExists) {
-			throw new Error(`Source index ${oldIndex} does not exist`);
+		// Step 1: Resolve the public name to its physical index
+		const source = await resolveSource(oldIndex);
+		const sourceIndex = source.physicalIndex;
+		if (source.isAlias) {
+			console.info(`${oldIndex} is an alias for ${sourceIndex}`);
 		}
 
 		// Step 2: Create new index with new mappings
@@ -86,12 +141,13 @@ export async function elasticReindex(
 		await elasticCreateIndex(newIndex, mappings, settings);
 		phase = "created";
 
-		// Step 3: Copy all documents from old index to new index
-		console.info(`Reindexing from ${oldIndex} to ${newIndex}...`);
+		// Step 3: Copy all documents from the source index to the new index
+		console.info(`Reindexing from ${sourceIndex} to ${newIndex}...`);
 		const reindexResponse = await elastic.reindex({
-			source: { index: oldIndex },
+			source: { index: sourceIndex },
 			dest: { index: newIndex },
 			wait_for_completion: true,
+			refresh: true, // Make copied documents visible to the count below
 			conflicts: "proceed", // Continue on version conflicts
 		});
 		const docsAttempted = reindexResponse.total ?? 0;
@@ -102,7 +158,7 @@ export async function elasticReindex(
 		);
 
 		// Step 4: Validate document counts match
-		const sourceCount = await elastic.count({ index: oldIndex });
+		const sourceCount = await elastic.count({ index: sourceIndex });
 		const destCount = await elastic.count({ index: newIndex });
 
 		// Account for version conflicts: conflicted documents are skipped during reindex
@@ -116,34 +172,64 @@ export async function elasticReindex(
 			`✓ Verified ${destCount.count} documents copied successfully (${versionConflicts} conflicts skipped)`,
 		);
 
-		// Step 5: Atomically swap old index for new
-		console.info(`Swapping ${oldIndex} to point to ${newIndex}...`);
+		let actions: estypes.IndicesUpdateAliasesAction[];
+		if (source.isAlias) {
+			// The previous physical index survives unless we remove it here.
+			actions = keepOldIndex
+				? [
+						{ remove: { index: sourceIndex, alias: oldIndex } },
+						{ add: { index: sourceIndex, alias: backupName } },
+						{ add: { index: newIndex, alias: oldIndex } },
+					]
+				: [
+						{ remove_index: { index: sourceIndex } },
+						{ add: { index: newIndex, alias: oldIndex } },
+					];
+		} else {
+			if (keepOldIndex) {
+				// Step 5: An index and an alias can't share a name, so the source
+				// must be deleted by the swap. Clone it first to keep its data.
+				// Clone requires a write block, which stays on the clone.
+				if (!(await isWriteBlocked(sourceIndex))) {
+					writeBlockAdded = true;
+					await elastic.indices.addBlock({
+						index: sourceIndex,
+						block: "write",
+					});
+				}
+				console.info(`Cloning ${sourceIndex} to ${backupName}...`);
+				backup = "cloning";
+				const cloneResponse = await elastic.indices.clone({
+					index: sourceIndex,
+					target: backupName,
+				});
+				if (!cloneResponse.acknowledged) {
+					throw new Error(`Failed to clone ${sourceIndex} to ${backupName}`);
+				}
+				backup = "cloned";
 
-		// Keep old index as backup with _old suffix
-		const backupAlias = `${oldIndex}_old_${indexSuffix}`;
-		if (keepOldIndex) {
-			// Create backup alias first, then do atomic swap
-			// Note: Can't have both an index and alias with the same name,
-			// so we create the backup alias pointing to the old index before deletion
-			await elastic.indices.putAlias({
-				index: oldIndex,
-				name: backupAlias,
-			});
-			console.info(`Created backup alias ${backupAlias} -> ${oldIndex}`);
+				// Also catches documents added or deleted since step 4.
+				const backupCount = await elastic.count({ index: backupName });
+				if (backupCount.count !== sourceCount.count) {
+					throw new Error(
+						`Backup count mismatch: expected ${sourceCount.count} but got ${backupCount.count} in ${backupName}`,
+					);
+				}
+				console.info(`✓ Backed up ${sourceIndex} to ${backupName}`);
+			}
+			actions = [
+				{ remove_index: { index: sourceIndex } },
+				{ add: { index: newIndex, alias: oldIndex } },
+			];
 		}
 
-		// Atomic delete + alias (both succeed or both fail). With keepOldIndex,
-		// the old index stays accessible via the backup alias.
+		// Step 6: Atomic swap (all actions succeed or none do).
 		// No client retries: a retry after an attempt that committed but lost
 		// its response would get a 4xx, which cleanup would read as a rejection.
+		console.info(`Swapping ${oldIndex} to point to ${newIndex}...`);
 		phase = "swapping";
 		const aliasResponse = await elastic.indices.updateAliases(
-			{
-				actions: [
-					{ remove_index: { index: oldIndex } },
-					{ add: { index: newIndex, alias: oldIndex } },
-				],
-			},
+			{ actions },
 			{ maxRetries: 0 },
 		);
 
@@ -151,7 +237,7 @@ export async function elasticReindex(
 			throw new Error(`Failed to swap ${oldIndex} to ${newIndex}`);
 		}
 		if (keepOldIndex) {
-			console.info(`Old index accessible via ${backupAlias}`);
+			console.info(`Old data accessible via ${backupName}`);
 		}
 
 		console.info(`✅ Reindex complete: ${oldIndex} now points to ${newIndex}`);
@@ -160,40 +246,66 @@ export async function elasticReindex(
 			`Error during reindex from ${oldIndex} to ${newIndex}:`,
 			error,
 		);
-		// Only delete a destination created by this invocation, and never one
-		// that may already be the active index.
-		const status = elasticErrorStatus(error);
-		try {
-			let owned = phase === "created";
-			if (phase === "creating") {
-				// Even a name-collision error may come from a retry of a create
-				// that succeeded, so ownership can't be ruled in or out.
-				console.warn(
-					`Create failed; ${newIndex} may exist. Verify whether this run created it before deleting it.`,
-				);
-			} else if (phase === "swapping") {
-				// A 4xx from the single attempt means Elasticsearch rejected the
-				// swap without applying it. 408 is a timeout, so still ambiguous.
-				owned =
-					status !== undefined &&
-					status >= 400 &&
-					status < 500 &&
-					status !== 408;
-				if (!owned) {
-					console.warn(
-						`Swap outcome unknown; leaving ${newIndex} in place. Verify ${oldIndex} manually.`,
-					);
-				}
-			}
-			if (owned) {
-				console.info(`Cleaning up failed reindex: deleting ${newIndex}`);
-				await elasticDeleteIndex(newIndex);
-			}
-		} catch (cleanupError) {
-			console.error(`Error during cleanup:`, cleanupError);
-		}
+		await cleanUpFailedReindex(error);
 		throw error instanceof Error
 			? error
 			: new Error(`Error during reindex from ${oldIndex} to ${newIndex}`);
+	}
+
+	/** Rolls back only what this call owns, and never a swap that may have committed. */
+	async function cleanUpFailedReindex(error: unknown) {
+		if (phase === "creating") {
+			// Even a name-collision error may come from a retry of a create
+			// that succeeded, so ownership can't be ruled in or out.
+			console.warn(
+				`Create failed; ${newIndex} may exist. Verify whether this run created it before deleting it.`,
+			);
+			return;
+		}
+		if (phase === "swapping") {
+			// A 4xx from the single attempt means Elasticsearch rejected the
+			// swap without applying it. 408 is a timeout, so still ambiguous.
+			const status = elasticErrorStatus(error);
+			const rejected =
+				status !== undefined && status >= 400 && status < 500 && status !== 408;
+			if (!rejected) {
+				console.warn(
+					`Swap outcome unknown; leaving ${newIndex} in place. Verify ${oldIndex} manually.`,
+				);
+				if (writeBlockAdded) {
+					console.warn(
+						`If ${oldIndex} is still an index, remove its write block to resume writes.`,
+					);
+				}
+				return;
+			}
+		}
+
+		const attempt = async (step: string, run: () => Promise<unknown>) => {
+			try {
+				await run();
+			} catch (cleanupError) {
+				console.error(`Error during cleanup (${step}):`, cleanupError);
+			}
+		};
+		if (writeBlockAdded) {
+			await attempt("remove write block", () =>
+				elastic.indices.putSettings({
+					index: oldIndex,
+					settings: { "index.blocks.write": false },
+				}),
+			);
+		}
+		if (backup === "cloning") {
+			console.warn(
+				`Clone failed; ${backupName} may exist. Verify whether this run created it before deleting it.`,
+			);
+		} else if (backup === "cloned") {
+			await attempt("delete backup", () => elasticDeleteIndex(backupName));
+		}
+		if (phase !== "init") {
+			console.info(`Cleaning up failed reindex: deleting ${newIndex}`);
+			await attempt("delete destination", () => elasticDeleteIndex(newIndex));
+		}
 	}
 }

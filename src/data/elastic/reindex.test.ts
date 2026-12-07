@@ -12,6 +12,11 @@ const elasticState = {
 	count: vi.fn(),
 	indices: {
 		exists: vi.fn(),
+		resolveIndex: vi.fn(),
+		getSettings: vi.fn(),
+		putSettings: vi.fn(),
+		addBlock: vi.fn(),
+		clone: vi.fn(),
 		create: vi.fn(),
 		putMapping: vi.fn(),
 		delete: vi.fn(),
@@ -58,8 +63,17 @@ describe("elasticReindex", () => {
 		// Reset all mocks before each test
 		vi.clearAllMocks();
 
-		// Set up common successful path mocks
-		elasticState.indices.exists.mockResolvedValue(true);
+		// Set up common successful path mocks: "old-index" is a physical index
+		elasticState.indices.resolveIndex.mockResolvedValue({
+			indices: [{ name: "old-index", attributes: ["open"] }],
+			aliases: [],
+			data_streams: [],
+		});
+		elasticState.indices.getSettings.mockResolvedValue({});
+		elasticState.indices.addBlock.mockResolvedValue({ acknowledged: true });
+		elasticState.indices.clone.mockResolvedValue({ acknowledged: true });
+		elasticState.indices.putSettings.mockResolvedValue({ acknowledged: true });
+		elasticState.indices.delete.mockResolvedValue({ acknowledged: true });
 		elasticState.indices.create.mockResolvedValue({
 			acknowledged: true,
 			shards_acknowledged: true,
@@ -79,14 +93,15 @@ describe("elasticReindex", () => {
 	it("should successfully reindex with default timestamp suffix", async () => {
 		await reindex.elasticReindex("old-index", { mappings: testMappings });
 
-		expect(elasticState.indices.exists).toHaveBeenCalledWith({
-			index: "old-index",
+		expect(elasticState.indices.resolveIndex).toHaveBeenCalledWith({
+			name: "old-index",
 		});
 		expect(elasticState.indices.create).toHaveBeenCalled();
 		expect(elasticState.reindex).toHaveBeenCalledWith({
 			source: { index: "old-index" },
 			dest: { index: expect.stringMatching(/^old-index_\d+$/) },
 			wait_for_completion: true,
+			refresh: true,
 			conflicts: "proceed",
 		});
 		expect(elasticState.count).toHaveBeenCalledTimes(2);
@@ -106,6 +121,7 @@ describe("elasticReindex", () => {
 			source: { index: "old-index" },
 			dest: { index: "old-index_v2" },
 			wait_for_completion: true,
+			refresh: true,
 			conflicts: "proceed",
 		});
 	});
@@ -130,7 +146,9 @@ describe("elasticReindex", () => {
 	});
 
 	it("should throw error if source index does not exist", async () => {
-		elasticState.indices.exists.mockResolvedValue(false);
+		elasticState.indices.resolveIndex.mockRejectedValue(
+			responseError(404, "index_not_found_exception"),
+		);
 
 		await expect(
 			reindex.elasticReindex("non-existent", { mappings: testMappings }),
@@ -178,20 +196,30 @@ describe("elasticReindex", () => {
 		);
 	});
 
-	it("should preserve old index when keepOldIndex=true", async () => {
+	it("should clone a physical source before swapping when keepOldIndex=true", async () => {
 		await reindex.elasticReindex("old-index", {
 			mappings: testMappings,
 			suffix: "v2",
 			keepOldIndex: true,
 		});
 
-		// Should first create backup alias
-		expect(elasticState.indices.putAlias).toHaveBeenCalledWith({
+		// An alias can't keep a deleted index alive, so the data is cloned
+		// to a physical backup index first.
+		expect(elasticState.indices.putAlias).not.toHaveBeenCalled();
+		expect(elasticState.indices.addBlock).toHaveBeenCalledWith({
 			index: "old-index",
-			name: "old-index_old_v2",
+			block: "write",
 		});
-
-		// Then do atomic swap with remove_index (old index still accessible via backup alias)
+		expect(elasticState.indices.clone).toHaveBeenCalledWith({
+			index: "old-index",
+			target: "old-index_old_v2",
+		});
+		expect(elasticState.count).toHaveBeenCalledWith({
+			index: "old-index_old_v2",
+		});
+		expect(elasticState.indices.clone.mock.invocationCallOrder[0]).toBeLessThan(
+			elasticState.indices.updateAliases.mock.invocationCallOrder[0],
+		);
 		expect(elasticState.indices.updateAliases).toHaveBeenCalledWith(
 			{
 				actions: [
@@ -201,6 +229,182 @@ describe("elasticReindex", () => {
 			},
 			{ maxRetries: 0 },
 		);
+		expect(elasticState.indices.delete).not.toHaveBeenCalled();
+		expect(elasticState.indices.putSettings).not.toHaveBeenCalled();
+	});
+
+	it("should not add or lift a write block that already exists", async () => {
+		elasticState.indices.getSettings.mockResolvedValue({
+			"old-index": { settings: { "index.blocks.write": "true" } },
+		});
+		elasticState.indices.updateAliases.mockRejectedValue(
+			responseError(400, "illegal_argument_exception"),
+		);
+
+		await expect(
+			reindex.elasticReindex("old-index", {
+				mappings: testMappings,
+				suffix: "v2",
+				keepOldIndex: true,
+			}),
+		).rejects.toThrow("illegal_argument_exception");
+
+		expect(elasticState.indices.addBlock).not.toHaveBeenCalled();
+		expect(elasticState.indices.putSettings).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["name is taken", responseError(400, "resource_already_exists_exception")],
+		["times out", new Error("Request timed out")],
+	])(
+		"should keep the backup name but roll back the rest when clone fails: %s",
+		async (_, error) => {
+			elasticState.indices.clone.mockRejectedValue(error);
+
+			await expect(
+				reindex.elasticReindex("old-index", {
+					mappings: testMappings,
+					suffix: "v2",
+					keepOldIndex: true,
+				}),
+			).rejects.toThrow(error.message);
+
+			expect(elasticState.indices.delete).toHaveBeenCalledTimes(1);
+			expect(elasticState.indices.delete).toHaveBeenCalledWith({
+				index: "old-index_v2",
+			});
+			expect(elasticState.indices.putSettings).toHaveBeenCalledWith({
+				index: "old-index",
+				settings: { "index.blocks.write": false },
+			});
+			expect(elasticState.indices.updateAliases).not.toHaveBeenCalled();
+			expect(warn).toHaveBeenCalledWith(
+				expect.stringContaining("old-index_old_v2 may exist"),
+			);
+		},
+	);
+
+	it("should fail without deleting the backup name when clone is unacknowledged", async () => {
+		elasticState.indices.clone.mockResolvedValue({ acknowledged: false });
+
+		await expect(
+			reindex.elasticReindex("old-index", {
+				mappings: testMappings,
+				suffix: "v2",
+				keepOldIndex: true,
+			}),
+		).rejects.toThrow("Failed to clone old-index to old-index_old_v2");
+
+		expect(elasticState.indices.updateAliases).not.toHaveBeenCalled();
+		expect(elasticState.indices.delete).not.toHaveBeenCalledWith({
+			index: "old-index_old_v2",
+		});
+	});
+
+	it("should roll back when the backup count differs from the source", async () => {
+		elasticState.count
+			.mockResolvedValueOnce({ count: 100 }) // source
+			.mockResolvedValueOnce({ count: 100 }) // destination
+			.mockResolvedValueOnce({ count: 101 }); // backup: a write landed after validation
+
+		await expect(
+			reindex.elasticReindex("old-index", {
+				mappings: testMappings,
+				suffix: "v2",
+				keepOldIndex: true,
+			}),
+		).rejects.toThrow(
+			"Backup count mismatch: expected 100 but got 101 in old-index_old_v2",
+		);
+
+		expect(elasticState.indices.updateAliases).not.toHaveBeenCalled();
+		expect(elasticState.indices.delete).toHaveBeenCalledWith({
+			index: "old-index_old_v2",
+		});
+		expect(elasticState.indices.delete).toHaveBeenCalledWith({
+			index: "old-index_v2",
+		});
+		expect(elasticState.indices.putSettings).toHaveBeenCalledWith({
+			index: "old-index",
+			settings: { "index.blocks.write": false },
+		});
+	});
+
+	describe("when the public name is an alias (later migrations)", () => {
+		beforeEach(() => {
+			elasticState.indices.resolveIndex.mockResolvedValue({
+				indices: [],
+				aliases: [{ name: "old-index", indices: ["old-index_v2"] }],
+				data_streams: [],
+			});
+		});
+
+		it("should copy from the physical index and keep it when keepOldIndex=true", async () => {
+			await reindex.elasticReindex("old-index", {
+				mappings: testMappings,
+				suffix: "v3",
+				keepOldIndex: true,
+			});
+
+			expect(elasticState.reindex).toHaveBeenCalledWith(
+				expect.objectContaining({
+					source: { index: "old-index_v2" },
+					dest: { index: "old-index_v3" },
+				}),
+			);
+			expect(elasticState.count).toHaveBeenCalledWith({
+				index: "old-index_v2",
+			});
+			// The old physical index already has its own name; no clone needed.
+			expect(elasticState.indices.addBlock).not.toHaveBeenCalled();
+			expect(elasticState.indices.clone).not.toHaveBeenCalled();
+			expect(elasticState.indices.updateAliases).toHaveBeenCalledWith(
+				{
+					actions: [
+						{ remove: { index: "old-index_v2", alias: "old-index" } },
+						{ add: { index: "old-index_v2", alias: "old-index_old_v3" } },
+						{ add: { index: "old-index_v3", alias: "old-index" } },
+					],
+				},
+				{ maxRetries: 0 },
+			);
+			expect(elasticState.indices.delete).not.toHaveBeenCalled();
+		});
+
+		it("should remove the physical index, not the alias, when keepOldIndex=false", async () => {
+			await reindex.elasticReindex("old-index", {
+				mappings: testMappings,
+				suffix: "v3",
+			});
+
+			expect(elasticState.indices.updateAliases).toHaveBeenCalledWith(
+				{
+					actions: [
+						{ remove_index: { index: "old-index_v2" } },
+						{ add: { index: "old-index_v3", alias: "old-index" } },
+					],
+				},
+				{ maxRetries: 0 },
+			);
+		});
+
+		it("should refuse an alias that points to several indices", async () => {
+			elasticState.indices.resolveIndex.mockResolvedValue({
+				indices: [],
+				aliases: [{ name: "old-index", indices: ["a", "b"] }],
+				data_streams: [],
+			});
+
+			await expect(
+				reindex.elasticReindex("old-index", {
+					mappings: testMappings,
+					suffix: "v3",
+				}),
+			).rejects.toThrow(
+				"Alias old-index points to 2 indices (a, b); expected exactly one",
+			);
+			expect(elasticState.indices.create).not.toHaveBeenCalled();
+		});
 	});
 
 	it.each([
@@ -258,6 +462,15 @@ describe("elasticReindex", () => {
 			expect(elasticState.indices.delete).toHaveBeenCalledWith({
 				index: "old-index_v2",
 			});
+			if (keepOldIndex) {
+				expect(elasticState.indices.delete).toHaveBeenCalledWith({
+					index: "old-index_old_v2",
+				});
+				expect(elasticState.indices.putSettings).toHaveBeenCalledWith({
+					index: "old-index",
+					settings: { "index.blocks.write": false },
+				});
+			}
 			expect(warn).not.toHaveBeenCalled();
 		});
 
@@ -277,9 +490,15 @@ describe("elasticReindex", () => {
 			).rejects.toThrow(error.message);
 
 			expect(elasticState.indices.delete).not.toHaveBeenCalled();
+			expect(elasticState.indices.putSettings).not.toHaveBeenCalled();
 			expect(warn).toHaveBeenCalledWith(
 				expect.stringContaining("Swap outcome unknown"),
 			);
+			if (keepOldIndex) {
+				expect(warn).toHaveBeenCalledWith(
+					expect.stringContaining("remove its write block"),
+				);
+			}
 		});
 
 		it("should not delete destination when swap is not acknowledged", async () => {
@@ -377,10 +596,8 @@ describe("elasticReindex", () => {
 		// Should succeed because destCount (95) matches expected (100 - 5 = 95)
 	});
 
-	it("should throw error if putAlias fails during keepOldIndex", async () => {
-		const error = new Error("putAlias failed");
-		elasticState.indices.putAlias.mockRejectedValue(error);
-		elasticState.indices.delete.mockResolvedValue({ acknowledged: true });
+	it("should lift the write block and clean up when adding the block fails", async () => {
+		elasticState.indices.addBlock.mockRejectedValue(new Error("block failed"));
 
 		await expect(
 			reindex.elasticReindex("old-index", {
@@ -388,21 +605,46 @@ describe("elasticReindex", () => {
 				suffix: "v2",
 				keepOldIndex: true,
 			}),
-		).rejects.toThrow("putAlias failed");
+		).rejects.toThrow("block failed");
 
-		// Should cleanup the new index
+		expect(elasticState.indices.putSettings).toHaveBeenCalledWith({
+			index: "old-index",
+			settings: { "index.blocks.write": false },
+		});
+		expect(elasticState.indices.delete).toHaveBeenCalledWith({
+			index: "old-index_v2",
+		});
+		expect(elasticState.indices.clone).not.toHaveBeenCalled();
+	});
+
+	it("should still delete the destination when lifting the write block fails", async () => {
+		elasticState.indices.clone.mockRejectedValue(new Error("clone failed"));
+		elasticState.indices.putSettings.mockRejectedValue(
+			new Error("settings failed"),
+		);
+
+		await expect(
+			reindex.elasticReindex("old-index", {
+				mappings: testMappings,
+				suffix: "v2",
+				keepOldIndex: true,
+			}),
+		).rejects.toThrow("clone failed");
+
 		expect(elasticState.indices.delete).toHaveBeenCalledWith({
 			index: "old-index_v2",
 		});
 	});
 
-	it("should not call putAlias when keepOldIndex=false", async () => {
+	it("should not clone, block, or alias when keepOldIndex=false", async () => {
 		await reindex.elasticReindex("old-index", {
 			mappings: testMappings,
 			suffix: "v2",
 			keepOldIndex: false,
 		});
 
+		expect(elasticState.indices.addBlock).not.toHaveBeenCalled();
+		expect(elasticState.indices.clone).not.toHaveBeenCalled();
 		expect(elasticState.indices.putAlias).not.toHaveBeenCalled();
 	});
 
