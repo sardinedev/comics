@@ -1,5 +1,5 @@
+import type { Issue, ReadingState } from "@data/comics.types";
 import type { estypes } from "@elastic/elasticsearch";
-import type { Issue, ReadingState } from "../comics.types";
 import { elastic } from "./elastic";
 import { ISSUES_INDEX } from "./models/issue.model";
 
