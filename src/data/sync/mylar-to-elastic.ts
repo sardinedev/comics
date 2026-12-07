@@ -51,7 +51,8 @@ export type SyncStats = {
  * Document shape for partial updates to Elasticsearch.
  *
  * Derived from the full Issue type by omitting all reading state fields.
- * This ensures sync updates don't overwrite user's reading progress.
+ * This ensures sync updates don't overwrite user's reading progress. The
+ * archive page count is also omitted: the reader reports it with progress.
  *
  * TypeScript will enforce that any changes to Issue are reflected here automatically.
  */
@@ -62,6 +63,7 @@ type IssueElasticDoc = Omit<
 	| "last_opened_at"
 	| "completed_at"
 	| "current_page"
+	| "issue_page_count"
 	| "is_favorite"
 	| "user_rating"
 >;

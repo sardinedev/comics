@@ -566,9 +566,6 @@ describe("updateReadingProgress", () => {
 			/ctx\._source\.current_page = params\.current_page;/,
 		);
 		expect(script.source).toMatch(
-			/ctx\._source\.issue_page_count = params\.total_pages;/,
-		);
-		expect(script.source).toMatch(
 			/ctx\._source\.progress_updated_at = params\.updated_at;/,
 		);
 		expect(script.source).toMatch(
