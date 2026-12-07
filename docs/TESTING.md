@@ -24,7 +24,7 @@ The browser project needs Playwright's Chromium. Install it once with
 
 ## Test discovery
 
-`vitest.config.ts` defines two projects. Every test file belongs to exactly one:
+`vitest.config.ts` defines two projects, and each discovered file runs in exactly one of them:
 
 | Project   | Environment         | Includes                                 |
 | --------- | ------------------- | ---------------------------------------- |
@@ -32,7 +32,8 @@ The browser project needs Playwright's Chromium. Install it once with
 | `browser` | Chromium (headless) | `{src,tests}/**/*.browser.test.{ts,tsx}` |
 
 `*.browser.test.*` files are excluded from the `node` project, so they run only in the browser
-project. Test files outside `src/` and `tests/` are not discovered.
+project. Files outside `src/` and `tests/`, and other extensions (such as a non-browser
+`*.test.tsx`), are not discovered.
 
 ## Test organization
 
