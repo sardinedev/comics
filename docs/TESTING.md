@@ -5,20 +5,43 @@ This project uses Vitest for unit testing.
 ## Running tests
 
 ```bash
-# Run all tests
-npx vitest run
+# Run all tests (both projects below)
+npm test
 
 # Run tests in watch mode
 npx vitest
+
+# Run a single project
+npx vitest run --project node
+npx vitest run --project browser
 
 # Run tests with coverage
 npx vitest run --coverage
 ```
 
+The browser project needs Playwright's Chromium. Install it once with
+`npx playwright install chromium-headless-shell` (CI installs it automatically).
+
+## Test discovery
+
+`vitest.config.ts` defines two projects, and each discovered file runs in exactly one of them:
+
+| Project   | Environment         | Includes                                 |
+| --------- | ------------------- | ---------------------------------------- |
+| `node`    | Node                | `{src,tests}/**/*.test.ts`               |
+| `browser` | Chromium (headless) | `{src,tests}/**/*.browser.test.{ts,tsx}` |
+
+`*.browser.test.*` files are excluded from the `node` project, so they run only in the browser
+project. Files outside `src/` and `tests/`, and other extensions (such as a non-browser
+`*.test.tsx`), are not discovered.
+
 ## Test organization
 
 - **Test runner**: Vitest
-- **Location**: Colocate tests as `*.test.ts` next to the module under test
+- **Location**: Colocate tests as `*.test.ts` next to the module under test. Use `*.browser.test.ts(x)`
+  for tests that need a real DOM/browser APIs.
+- **Root-level `tests/`**: Suites that exercise files outside `src/`, such as the service worker in
+  `public/` (`tests/pwa-worker.test.ts`).
 - **Mocks**: Upstream fixtures go in `src/util/mocks/`
 
 ## Writing tests

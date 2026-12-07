@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { playwright } from "@vitest/browser-playwright";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 const srcRoot = fileURLToPath(new URL("src/", import.meta.url));
 
@@ -22,8 +22,8 @@ export default defineConfig({
 				test: {
 					name: "node",
 					environment: "node",
-					include: ["src/**/*.test.ts"],
-					exclude: ["src/**/*.browser.test.{ts,tsx}"],
+					include: ["{src,tests}/**/*.test.ts"],
+					exclude: [...configDefaults.exclude, "**/*.browser.test.{ts,tsx}"],
 				},
 			},
 			{
@@ -43,7 +43,7 @@ export default defineConfig({
 				},
 				test: {
 					name: "browser",
-					include: ["src/**/*.browser.test.{ts,tsx}"],
+					include: ["{src,tests}/**/*.browser.test.{ts,tsx}"],
 					browser: {
 						enabled: true,
 						provider: playwright(),
