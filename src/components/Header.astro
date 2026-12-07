@@ -2,37 +2,49 @@
 import Icon from "@components/Icon/Icon.astro";
 import { SearchBar } from "@components/SearchBar/SearchBar";
 import { SyncStatus } from "@components/SyncStatus";
+import { isActiveRoute, PRIMARY_NAV } from "@lib/navigation";
+
+const { pathname } = Astro.url;
 ---
 
 <header
 	class="sticky top-0 z-40 border-b border-slate-800 bg-slate-900/95 backdrop-blur-sm"
 >
 	<div
-		class="mx-auto flex w-full max-w-[1600px] items-center justify-between px-4 py-3"
+		class="mx-auto flex w-full max-w-[1600px] flex-wrap items-center justify-between px-4 py-3"
 	>
 		<a href="/" class="flex items-center gap-3">
 			<img height="19" width="100" src="/logo.svg" alt="Logo" class="logo">
 		</a>
 
-		<nav class="hidden items-center gap-6 sm:flex">
-			<a
-				href="/series"
-				class="inline-flex items-center py-3 text-xs font-bold uppercase tracking-widest text-slate-400 transition-colors hover:text-amber-500"
-				>Series</a
+		<!-- One landmark: inline links from sm up, a popover menu below it -->
+		<nav aria-label="Primary" class="max-sm:ml-4 max-sm:mr-auto">
+			<button
+				type="button"
+				popovertarget="primary-menu"
+				aria-controls="primary-menu"
+				class="menu-button flex h-12 items-center px-2 text-xs font-bold uppercase tracking-widest text-slate-400 transition-colors hover:text-amber-500 focus-visible:text-amber-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 sm:hidden"
 			>
-			<a
-				href="/new"
-				class="inline-flex items-center py-3 text-xs font-bold uppercase tracking-widest text-slate-400 transition-colors hover:text-amber-500"
-				>New</a
-			>
-			<a
-				href="/cache"
-				class="inline-flex items-center py-3 text-xs font-bold uppercase tracking-widest text-slate-400 transition-colors hover:text-amber-500"
-				>Cache</a
-			>
+				Menu
+			</button>
+			<ul id="primary-menu" popover="auto" class="primary-menu">
+				{
+					PRIMARY_NAV.map(({ href, label }) => (
+						<li>
+							<a
+								href={href}
+								aria-current={isActiveRoute(pathname, href) ? "page" : undefined}
+								class="flex min-h-12 items-center px-3 text-xs font-bold uppercase tracking-widest text-slate-400 transition-colors hover:text-amber-500 focus-visible:text-amber-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 aria-[current=page]:text-amber-500 sm:min-h-0 sm:px-0 sm:py-3"
+							>
+								{label}
+							</a>
+						</li>
+					))
+				}
+			</ul>
 		</nav>
 
-		<div class="flex items-center gap-1 sm:gap-2">
+		<div class="ml-auto flex items-center gap-1 sm:ml-0 sm:gap-2">
 			<SyncStatus client:only="preact" />
 			<button
 				type="button"
@@ -60,6 +72,41 @@ import { SyncStatus } from "@components/SyncStatus";
 </header>
 
 <SearchBar client:only="preact" />
+
+<style>
+	/* Below sm the list is a popover under the Menu button. The first inset is
+	   the fallback for browsers without anchor positioning. */
+	.menu-button {
+		anchor-name: --primary-menu;
+	}
+	.primary-menu {
+		margin: 0;
+		list-style: none;
+		position: fixed;
+		inset: auto;
+		inset-block-start: 4.5rem;
+		inset-block-start: anchor(--primary-menu bottom);
+		inset-inline-start: 1rem;
+		inline-size: min(16rem, calc(100dvw - 2rem));
+		padding: 0.5rem;
+		background: var(--color-slate-900);
+		border-top: 2px solid var(--color-amber-500);
+		box-shadow: 0 20px 25px -5px #000;
+	}
+	/* sm and up: the same list is inline nav content, not a popover */
+	@media (min-width: 640px) {
+		.primary-menu:not(:popover-open) {
+			display: flex;
+			gap: 1.5rem;
+			position: static;
+			inline-size: auto;
+			padding: 0;
+			background: transparent;
+			border: 0;
+			box-shadow: none;
+		}
+	}
+</style>
 
 <script>
 document.addEventListener("click", (e) => {
