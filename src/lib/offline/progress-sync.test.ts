@@ -155,7 +155,6 @@ describe("saveReadingProgress when local storage fails", () => {
 				updatedAt: now.toISOString(),
 				syncStatus: "synced",
 			},
-			localError,
 		});
 		expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
 			"/api/comic/issue%2F1/progress",
@@ -204,6 +203,36 @@ describe("saveReadingProgress when local storage fails", () => {
 		expect(records.get(other.issueId)).toEqual(other);
 	});
 
+	test("cancels an older online save when a newer one starts", async () => {
+		const { ProgressSaveError, saveReadingProgress } =
+			await loadWithFailingStorage();
+		fetchMock.mockImplementationOnce(
+			(_url, init) =>
+				new Promise((_resolve, reject) => {
+					init?.signal?.addEventListener("abort", () =>
+						reject(init.signal?.reason),
+					);
+				}),
+		);
+		fetchMock.mockResolvedValueOnce(
+			savedResponse(9, "2026-08-16T12:35:00.000Z"),
+		);
+
+		const older = saveReadingProgress(input, now);
+		await settle();
+		const newer = saveReadingProgress(
+			{ ...input, currentPage: 9 },
+			new Date("2026-08-16T12:35:00.000Z"),
+		);
+
+		await expect(older).rejects.toBeInstanceOf(ProgressSaveError);
+		await expect(newer).resolves.toMatchObject({
+			status: "saved-online",
+			progress: { currentPage: 9 },
+		});
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
 	test.each([
 		["offline", () => Promise.reject(new TypeError("Failed to fetch"))],
 		["retry", async () => new Response(null, { status: 503 })],
@@ -221,7 +250,7 @@ describe("saveReadingProgress when local storage fails", () => {
 			const save = saveReadingProgress(input, now);
 
 			await expect(save).rejects.toBeInstanceOf(ProgressSaveError);
-			await expect(save).rejects.toMatchObject({ reason, localError });
+			await expect(save).rejects.toMatchObject({ reason, cause: localError });
 			expect(fetchMock).toHaveBeenCalledOnce();
 			expect(records.size).toBe(0);
 			expect(vi.getTimerCount()).toBe(0);

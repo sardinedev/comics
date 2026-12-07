@@ -91,7 +91,8 @@ export function ComicReader({
 	const downloadProgress = useSignal(0);
 	const error = useSignal<string | null>(null);
 	const saveError = useSignal<string | null>(null);
-	const progressNotice = useSignal<"saved-online" | "unsaved" | null>(null);
+	const progressSaveState = useSignal<ProgressSaveState>("queued");
+	const progressNoticeDismissed = useSignal(false);
 	const imageMetrics = useSignal<ImageMetrics | null>(null);
 	const isFullscreen = useSignal(false);
 	const isPanning = useSignal(false);
@@ -120,7 +121,6 @@ export function ComicReader({
 	const lastSavedPageRef = useRef<number | null>(null);
 	/** Identifies the newest save so slower, older responses are ignored. */
 	const progressSaveIdRef = useRef(0);
-	const progressSaveStateRef = useRef<ProgressSaveState>("queued");
 	const activeGestureRef = useRef<ActiveGesture | null>(null);
 	const lastTapRef = useRef<GesturePoint | null>(null);
 	const pendingTapTimeoutRef = useRef<number | null>(null);
@@ -128,11 +128,11 @@ export function ComicReader({
 	const suppressClickRef = useRef(false);
 	const suppressClickTimeoutRef = useRef<number | null>(null);
 
-	/** Notices change only when the save outcome does, so dismissals stick. */
+	/** A dismissed notice stays hidden until the save outcome changes. */
 	function setProgressSaveState(state: ProgressSaveState) {
-		if (progressSaveStateRef.current === state) return;
-		progressSaveStateRef.current = state;
-		progressNotice.value = state === "queued" ? null : state;
+		if (progressSaveState.value === state) return;
+		progressSaveState.value = state;
+		progressNoticeDismissed.value = false;
 	}
 
 	/**
@@ -366,8 +366,7 @@ export function ComicReader({
 		lastSavedPageRef.current = null;
 		saveError.value = null;
 		progressSaveIdRef.current += 1;
-		progressSaveStateRef.current = "queued";
-		progressNotice.value = null;
+		setProgressSaveState("queued");
 
 		let cancelled = false;
 		let createdUrls: string[] = [];
@@ -683,6 +682,9 @@ export function ComicReader({
 		);
 	}
 
+	const progressNotice = progressNoticeDismissed.value
+		? null
+		: progressSaveState.value;
 	const isZoomed = !!zoom.value.region;
 	const currentImageTransform = zoom.value.region
 		? `translate3d(${zoom.value.translateX}px, ${zoom.value.translateY}px, 0) scale(${zoom.value.scale})`
@@ -900,21 +902,21 @@ export function ComicReader({
 						{saveError.value}
 					</ReaderNotice>
 				)}
-				{progressNotice.value === "saved-online" && (
+				{progressNotice === "saved-online" && (
 					<ReaderNotice
 						role="status"
 						onDismiss={() => {
-							progressNotice.value = null;
+							progressNoticeDismissed.value = true;
 						}}
 					>
 						This device can’t store your place, so it’s saved online only.
 					</ReaderNotice>
 				)}
-				{progressNotice.value === "unsaved" && (
+				{progressNotice === "unsaved" && (
 					<ReaderNotice
 						role="alert"
 						onDismiss={() => {
-							progressNotice.value = null;
+							progressNoticeDismissed.value = true;
 						}}
 						action={
 							<button
@@ -926,7 +928,7 @@ export function ComicReader({
 							</button>
 						}
 					>
-						Your place couldn’t be saved. It will retry when you turn the page.
+						Your place couldn’t be saved. Retry, or turn the page to try again.
 					</ReaderNotice>
 				)}
 			</div>
