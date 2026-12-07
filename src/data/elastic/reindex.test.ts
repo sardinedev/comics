@@ -23,6 +23,7 @@ const elasticState = {
 		putAlias: vi.fn(),
 	},
 	reindex: vi.fn(),
+	cluster: { health: vi.fn() },
 };
 
 // Mock the @elastic/elasticsearch Client
@@ -33,6 +34,7 @@ vi.mock("@elastic/elasticsearch", () => {
 			mget = (...args: unknown[]) => elasticState.mget(...args);
 			count = (...args: unknown[]) => elasticState.count(...args);
 			indices = elasticState.indices;
+			cluster = elasticState.cluster;
 			reindex = (...args: unknown[]) => elasticState.reindex(...args);
 		},
 	};
@@ -71,6 +73,7 @@ describe("elasticReindex", () => {
 		elasticState.indices.getSettings.mockResolvedValue({});
 		elasticState.indices.addBlock.mockResolvedValue({ acknowledged: true });
 		elasticState.indices.clone.mockResolvedValue({ acknowledged: true });
+		elasticState.cluster.health.mockResolvedValue({ timed_out: false });
 		elasticState.indices.putSettings.mockResolvedValue({ acknowledged: true });
 		elasticState.indices.delete.mockResolvedValue({ acknowledged: true });
 		elasticState.indices.create.mockResolvedValue({
@@ -274,7 +277,7 @@ describe("elasticReindex", () => {
 			});
 			expect(elasticState.indices.putSettings).toHaveBeenCalledWith({
 				index: "old-index",
-				settings: { "index.blocks.write": false },
+				settings: { "index.blocks.write": null },
 			});
 			expect(elasticState.indices.updateAliases).not.toHaveBeenCalled();
 			expect(warn).toHaveBeenCalledWith(
@@ -325,7 +328,7 @@ describe("elasticReindex", () => {
 		});
 		expect(elasticState.indices.putSettings).toHaveBeenCalledWith({
 			index: "old-index",
-			settings: { "index.blocks.write": false },
+			settings: { "index.blocks.write": null },
 		});
 	});
 
@@ -467,7 +470,7 @@ describe("elasticReindex", () => {
 				});
 				expect(elasticState.indices.putSettings).toHaveBeenCalledWith({
 					index: "old-index",
-					settings: { "index.blocks.write": false },
+					settings: { "index.blocks.write": null },
 				});
 			}
 			expect(warn).not.toHaveBeenCalled();
@@ -489,14 +492,21 @@ describe("elasticReindex", () => {
 			).rejects.toThrow(error.message);
 
 			expect(elasticState.indices.delete).not.toHaveBeenCalled();
-			expect(elasticState.indices.putSettings).not.toHaveBeenCalled();
 			expect(warn).toHaveBeenCalledWith(
 				expect.stringContaining("Swap outcome unknown"),
 			);
 			if (keepOldIndex) {
+				// The source still resolves to a physical index, so the swap
+				// hasn't committed: lift the block so app writes keep working.
+				expect(elasticState.indices.putSettings).toHaveBeenCalledWith({
+					index: "old-index",
+					settings: { "index.blocks.write": null },
+				});
 				expect(warn).toHaveBeenCalledWith(
-					expect.stringContaining("remove its write block"),
+					expect.stringContaining("lifted its write block"),
 				);
+			} else {
+				expect(elasticState.indices.putSettings).not.toHaveBeenCalled();
 			}
 		});
 
@@ -595,6 +605,76 @@ describe("elasticReindex", () => {
 		// Should succeed because destCount (95) matches expected (100 - 5 = 95)
 	});
 
+	it("should keep the write block when an ambiguous swap has committed", async () => {
+		elasticState.indices.updateAliases.mockRejectedValue(new Error("timeout"));
+		elasticState.indices.resolveIndex
+			.mockResolvedValueOnce({
+				indices: [{ name: "old-index", attributes: ["open"] }],
+				aliases: [],
+				data_streams: [],
+			})
+			.mockResolvedValueOnce({
+				indices: [],
+				aliases: [{ name: "old-index", indices: ["old-index_v2"] }],
+				data_streams: [],
+			});
+
+		await expect(
+			reindex.elasticReindex("old-index", {
+				mappings: testMappings,
+				suffix: "v2",
+				keepOldIndex: true,
+			}),
+		).rejects.toThrow("timeout");
+
+		expect(elasticState.indices.putSettings).not.toHaveBeenCalled();
+		expect(elasticState.indices.delete).not.toHaveBeenCalled();
+	});
+
+	it("should ask for a manual unblock when the post-swap check fails", async () => {
+		elasticState.indices.updateAliases.mockRejectedValue(new Error("timeout"));
+		elasticState.indices.resolveIndex
+			.mockResolvedValueOnce({
+				indices: [{ name: "old-index", attributes: ["open"] }],
+				aliases: [],
+				data_streams: [],
+			})
+			.mockRejectedValueOnce(new Error("connection lost"));
+
+		await expect(
+			reindex.elasticReindex("old-index", {
+				mappings: testMappings,
+				suffix: "v2",
+				keepOldIndex: true,
+			}),
+		).rejects.toThrow("timeout");
+
+		expect(elasticState.indices.putSettings).not.toHaveBeenCalled();
+		expect(warn).toHaveBeenCalledWith(
+			expect.stringContaining("remove its write block"),
+		);
+	});
+
+	it("should roll back when the backup never becomes available", async () => {
+		elasticState.cluster.health.mockResolvedValue({ timed_out: true });
+
+		await expect(
+			reindex.elasticReindex("old-index", {
+				mappings: testMappings,
+				suffix: "v2",
+				keepOldIndex: true,
+			}),
+		).rejects.toThrow("Backup old-index_old_v2 did not become available");
+
+		expect(elasticState.indices.updateAliases).not.toHaveBeenCalled();
+		expect(elasticState.indices.delete).toHaveBeenCalledWith({
+			index: "old-index_old_v2",
+		});
+		expect(elasticState.indices.delete).toHaveBeenCalledWith({
+			index: "old-index_v2",
+		});
+	});
+
 	it("should lift the write block and clean up when adding the block fails", async () => {
 		elasticState.indices.addBlock.mockRejectedValue(new Error("block failed"));
 
@@ -608,7 +688,7 @@ describe("elasticReindex", () => {
 
 		expect(elasticState.indices.putSettings).toHaveBeenCalledWith({
 			index: "old-index",
-			settings: { "index.blocks.write": false },
+			settings: { "index.blocks.write": null },
 		});
 		expect(elasticState.indices.delete).toHaveBeenCalledWith({
 			index: "old-index_v2",

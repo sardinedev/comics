@@ -102,7 +102,8 @@ Breaking mapping changes go through `elasticReindex(name, { mappings, suffix, ke
   clone is a physical, read-only index, so the old data survives the swap.
 - **Later migrations:** `name` is already an alias to one physical index. That index is copied from
   directly. With `keepOldIndex: true` it is kept and also gets the alias `${name}_old_${suffix}`.
-  Without it, the swap deletes it. An alias that points to several indices is refused.
+  Unlike a clone backup it stays writable, so don't point writers at it. Without it, the swap
+  deletes it. An alias that points to several indices is refused.
 - To restore from a clone backup, remove its write block first
   (`PUT ${name}_old_${suffix}/_settings {"index.blocks.write": false}`).
 
