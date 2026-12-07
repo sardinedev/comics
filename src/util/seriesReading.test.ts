@@ -1,28 +1,10 @@
-import { describe, expect, test } from "vitest";
-import { getSeriesReadingSummary } from "./seriesReading";
+import { expect, test } from "vitest";
+import { readPercent } from "./seriesReading";
 
-describe("getSeriesReadingSummary", () => {
-	test("shows 30 of 50 read from whole-series totals", () => {
-		expect(getSeriesReadingSummary({ read: 30, reading: 3 }, 50)).toEqual({
-			readCount: 30,
-			readingCount: 3,
-			readPct: 60,
-		});
-	});
-
-	test("handles an empty series without dividing by zero", () => {
-		expect(getSeriesReadingSummary({ read: 0, reading: 0 }, 0)).toEqual({
-			readCount: 0,
-			readingCount: 0,
-			readPct: 0,
-		});
-	});
-
-	test("reports a fully read series as 100%", () => {
-		expect(getSeriesReadingSummary({ read: 50, reading: 0 }, 50)).toEqual({
-			readCount: 50,
-			readingCount: 0,
-			readPct: 100,
-		});
-	});
+test.each([
+	["partly read", 30, 50, 60],
+	["empty", 0, 0, 0],
+	["fully read", 50, 50, 100],
+])("readPercent for a %s series", (_, read, total, expected) => {
+	expect(readPercent(read, total)).toBe(expected);
 });

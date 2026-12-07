@@ -1,5 +1,5 @@
 import type { estypes } from "@elastic/elasticsearch";
-import type { Issue } from "../comics.types";
+import type { Issue, ReadingState } from "../comics.types";
 import { elastic } from "./elastic";
 import { ISSUES_INDEX } from "./models/issue.model";
 
@@ -231,7 +231,10 @@ function hitSources<T>(hits: HitWithSource<T>[]): T[] {
 }
 
 /** Whole-series reading-state counts, independent of the requested page. */
-export type SeriesReadingTotals = { read: number; reading: number };
+export type SeriesReadingTotals = Record<
+	Exclude<ReadingState, "unread">,
+	number
+>;
 
 type SeriesReadingAggregations = {
 	reading_states: {

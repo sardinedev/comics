@@ -1,26 +1,9 @@
-import type { SeriesReadingTotals } from "@data/elastic/queries";
-
-export type SeriesReadingSummary = {
-	readCount: number;
-	readingCount: number;
-	/** Whole-number share of read issues; 0 for an empty series. */
-	readPct: number;
-};
-
 /**
- * Builds the series header's reading summary from whole-series totals.
+ * Whole-number share of read issues in a series; 0 for an empty series.
  *
- * Both counts come from the series-wide aggregate rather than the visible page
- * of issues, so they share a denominator with `totalIssues`.
+ * Pass whole-series counts (not the visible page of issues) so the numerator
+ * and denominator cover the same issues.
  */
-export function getSeriesReadingSummary(
-	totals: SeriesReadingTotals,
-	totalIssues: number,
-): SeriesReadingSummary {
-	return {
-		readCount: totals.read,
-		readingCount: totals.reading,
-		readPct:
-			totalIssues > 0 ? Math.round((totals.read / totalIssues) * 100) : 0,
-	};
+export function readPercent(read: number, total: number): number {
+	return total > 0 ? Math.round((read / total) * 100) : 0;
 }

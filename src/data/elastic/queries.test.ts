@@ -101,15 +101,23 @@ describe("getSeriesIssues", () => {
 		};
 	}
 
-	test.each([1, 2, 3])(
-		"returns whole-series reading totals on page %i",
-		async (page) => {
+	test.each([
+		[1, 24],
+		[2, 6],
+		[3, 0],
+	])(
+		"returns whole-series reading totals on page %i (%i read cards visible)",
+		async (page, visibleRead) => {
 			elasticState.search.mockResolvedValueOnce(
 				pageOfFiftyIssueSeries(page, 24),
 			);
 
 			const result = await queries.getSeriesIssues("series-1", page, 24);
 
+			// The visible cards disagree with the series; totals must not.
+			expect(
+				result.items.filter((issue) => issue.reading_state === "read"),
+			).toHaveLength(visibleRead);
 			expect(result.readingTotals).toEqual({ read: 30, reading: 2 });
 			expect(result.total).toBe(50);
 			// Aggregations run over the whole series query; only hits are paged.

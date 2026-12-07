@@ -16,7 +16,7 @@ import {
 import type { ComicvineVolume } from "@data/comicvine/comicvine.types";
 import { getSeriesCacheManifest, getSeriesIssues } from "@data/elastic/queries";
 import Layout from "@layouts/Layout.astro";
-import { getSeriesReadingSummary } from "@util/seriesReading";
+import { readPercent } from "@util/seriesReading";
 
 const { id } = Astro.params;
 
@@ -104,10 +104,9 @@ const year = series?.series_year ?? cvVolume?.start_year;
 const publisher = series?.series_publisher ?? cvVolume?.publisher?.name;
 const totalIssues = series?.series_total_issues ?? cvVolume?.count_of_issues;
 
-const { readCount, readingCount, readPct } = getSeriesReadingSummary(
-	readingTotals,
-	total,
-);
+// Whole-series counts share `total` (issues in the index) as their denominator.
+const { read: readCount, reading: readingCount } = readingTotals;
+const readPct = readPercent(readCount, total);
 
 // Cover images for the stack
 const cover1 =
