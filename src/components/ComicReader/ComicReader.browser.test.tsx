@@ -628,6 +628,30 @@ describe("ComicReader", () => {
 			).toEqual([1, 1]);
 		});
 
+		test("keeps the warning when a retry fails again", async () => {
+			setupHappyPath(3);
+			vi.spyOn(console, "warn").mockImplementation(() => undefined);
+			mockedSaveReadingProgress.mockRejectedValue(
+				new Error("storage and network failed"),
+			);
+
+			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+
+			const retry = page.getByRole("alert").getByRole("button", {
+				name: "Retry",
+			});
+			await expect.element(retry).toBeEnabled();
+			await retry.click();
+
+			await vi.waitFor(() => {
+				expect(mockedSaveReadingProgress).toHaveBeenCalledTimes(2);
+			});
+			await expect.element(retry).toBeEnabled();
+			await expect
+				.element(page.getByRole("alert"))
+				.toHaveTextContent("couldn’t be saved");
+		});
+
 		test("ignores a slower, older save result", async () => {
 			setupHappyPath(3);
 			vi.spyOn(console, "warn").mockImplementation(() => undefined);

@@ -93,6 +93,7 @@ export function ComicReader({
 	const saveError = useSignal<string | null>(null);
 	const progressSaveState = useSignal<ProgressSaveState>("queued");
 	const progressNoticeDismissed = useSignal(false);
+	const isRetryingProgress = useSignal(false);
 	const imageMetrics = useSignal<ImageMetrics | null>(null);
 	const isFullscreen = useSignal(false);
 	const isPanning = useSignal(false);
@@ -152,20 +153,24 @@ export function ComicReader({
 			totalPages: pages.value.length,
 		}).then(
 			(result) => {
-				if (saveId === progressSaveIdRef.current) {
-					setProgressSaveState(result.status);
-				}
+				if (saveId !== progressSaveIdRef.current) return;
+				isRetryingProgress.value = false;
+				setProgressSaveState(result.status);
 			},
 			(saveFailure) => {
+				// A newer save replaced this one and owns the outcome.
+				if (saveId !== progressSaveIdRef.current) return;
 				console.warn("[reader] Could not save reading progress", saveFailure);
-				if (lastSavedPageRef.current === savingPage) {
-					lastSavedPageRef.current = null;
-				}
-				if (saveId === progressSaveIdRef.current) {
-					setProgressSaveState("unsaved");
-				}
+				lastSavedPageRef.current = null;
+				isRetryingProgress.value = false;
+				setProgressSaveState("unsaved");
 			},
 		);
+	}
+
+	function retryProgressSave() {
+		isRetryingProgress.value = true;
+		persistProgress();
 	}
 
 	function clearPendingTap() {
@@ -366,6 +371,7 @@ export function ComicReader({
 		lastSavedPageRef.current = null;
 		saveError.value = null;
 		progressSaveIdRef.current += 1;
+		isRetryingProgress.value = false;
 		setProgressSaveState("queued");
 
 		let cancelled = false;
@@ -921,10 +927,11 @@ export function ComicReader({
 						action={
 							<button
 								type="button"
-								onClick={persistProgress}
-								class="flex h-10 items-center px-3 text-xs font-bold uppercase tracking-widest text-amber-500 transition-colors hover:text-amber-400"
+								onClick={retryProgressSave}
+								disabled={isRetryingProgress.value}
+								class="flex h-10 items-center px-3 text-xs font-bold uppercase tracking-widest text-amber-500 transition-colors hover:text-amber-400 disabled:text-slate-600"
 							>
-								Retry
+								{isRetryingProgress.value ? "Retrying…" : "Retry"}
 							</button>
 						}
 					>
