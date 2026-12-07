@@ -69,6 +69,81 @@ describe("getIssue", () => {
 	});
 });
 
+describe("getSeriesIssues", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	/** One page of hits from a 50-issue series where issues 1-30 are read. */
+	function pageOfFiftyIssueSeries(page: number, pageSize: number) {
+		const start = (page - 1) * pageSize;
+		const hits = Array.from(
+			{ length: Math.max(0, Math.min(pageSize, 50 - start)) },
+			(_, index) => {
+				const issueNumber = start + index + 1;
+				return {
+					_source: {
+						...currentIssue,
+						issue_id: `issue-${issueNumber}`,
+						issue_number: issueNumber,
+						reading_state: issueNumber <= 30 ? "read" : "unread",
+					},
+				};
+			},
+		);
+		return {
+			hits: { total: { value: 50, relation: "eq" }, hits },
+			aggregations: {
+				reading_states: {
+					buckets: { read: { doc_count: 30 }, reading: { doc_count: 2 } },
+				},
+			},
+		};
+	}
+
+	test.each([1, 2, 3])(
+		"returns whole-series reading totals on page %i",
+		async (page) => {
+			elasticState.search.mockResolvedValueOnce(
+				pageOfFiftyIssueSeries(page, 24),
+			);
+
+			const result = await queries.getSeriesIssues("series-1", page, 24);
+
+			expect(result.readingTotals).toEqual({ read: 30, reading: 2 });
+			expect(result.total).toBe(50);
+			// Aggregations run over the whole series query; only hits are paged.
+			expect(elasticState.search).toHaveBeenCalledWith(
+				expect.objectContaining({
+					query: { term: { series_id: "series-1" } },
+					size: 24,
+					from: (page - 1) * 24,
+					aggs: {
+						reading_states: {
+							filters: {
+								filters: {
+									read: { term: { reading_state: "read" } },
+									reading: { term: { reading_state: "reading" } },
+								},
+							},
+						},
+					},
+				}),
+			);
+		},
+	);
+
+	test("reports zero totals when the aggregation is missing", async () => {
+		elasticState.search.mockResolvedValueOnce({
+			hits: { total: { value: 0, relation: "eq" }, hits: [] },
+		});
+
+		const result = await queries.getSeriesIssues("series-1");
+
+		expect(result.readingTotals).toEqual({ read: 0, reading: 0 });
+	});
+});
+
 describe("getSeriesCacheManifest", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
