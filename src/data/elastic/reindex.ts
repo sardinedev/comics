@@ -42,6 +42,15 @@ async function resolveSource(
 	return { physicalIndex: targets[0], isAlias: true };
 }
 
+/** Runs one cleanup step, logging its failure so later steps still run. */
+async function attempt(step: string, run: () => Promise<unknown>) {
+	try {
+		await run();
+	} catch (cleanupError) {
+		console.error(`Error during cleanup (${step}):`, cleanupError);
+	}
+}
+
 async function isWriteBlocked(index: string): Promise<boolean> {
 	const response = await elastic.indices.getSettings({
 		index,
@@ -172,10 +181,39 @@ export async function elasticReindex(
 			`✓ Verified ${destCount.count} documents copied successfully (${versionConflicts} conflicts skipped)`,
 		);
 
-		let actions: estypes.IndicesUpdateAliasesAction[];
-		if (source.isAlias) {
-			// The previous physical index survives unless we remove it here.
-			actions = keepOldIndex
+		if (keepOldIndex && !source.isAlias) {
+			// Step 5: An index and an alias can't share a name, so the source
+			// must be deleted by the swap. Clone it first to keep its data.
+			// Clone requires a write block, which stays on the clone.
+			if (!(await isWriteBlocked(sourceIndex))) {
+				writeBlockAdded = true;
+				await elastic.indices.addBlock({ index: sourceIndex, block: "write" });
+			}
+			console.info(`Cloning ${sourceIndex} to ${backupName}...`);
+			backup = "cloning";
+			const cloneResponse = await elastic.indices.clone({
+				index: sourceIndex,
+				target: backupName,
+			});
+			if (!cloneResponse.acknowledged) {
+				throw new Error(`Failed to clone ${sourceIndex} to ${backupName}`);
+			}
+			backup = "cloned";
+
+			// Also catches documents added or deleted since step 4.
+			const backupCount = await elastic.count({ index: backupName });
+			if (backupCount.count !== sourceCount.count) {
+				throw new Error(
+					`Backup count mismatch: expected ${sourceCount.count} but got ${backupCount.count} in ${backupName}`,
+				);
+			}
+			console.info(`✓ Backed up ${sourceIndex} to ${backupName}`);
+		}
+
+		// An alias source survives the swap under its own physical name, so
+		// keeping it only needs alias moves. Otherwise the swap deletes it.
+		const actions: estypes.IndicesUpdateAliasesAction[] =
+			keepOldIndex && source.isAlias
 				? [
 						{ remove: { index: sourceIndex, alias: oldIndex } },
 						{ add: { index: sourceIndex, alias: backupName } },
@@ -185,43 +223,6 @@ export async function elasticReindex(
 						{ remove_index: { index: sourceIndex } },
 						{ add: { index: newIndex, alias: oldIndex } },
 					];
-		} else {
-			if (keepOldIndex) {
-				// Step 5: An index and an alias can't share a name, so the source
-				// must be deleted by the swap. Clone it first to keep its data.
-				// Clone requires a write block, which stays on the clone.
-				if (!(await isWriteBlocked(sourceIndex))) {
-					writeBlockAdded = true;
-					await elastic.indices.addBlock({
-						index: sourceIndex,
-						block: "write",
-					});
-				}
-				console.info(`Cloning ${sourceIndex} to ${backupName}...`);
-				backup = "cloning";
-				const cloneResponse = await elastic.indices.clone({
-					index: sourceIndex,
-					target: backupName,
-				});
-				if (!cloneResponse.acknowledged) {
-					throw new Error(`Failed to clone ${sourceIndex} to ${backupName}`);
-				}
-				backup = "cloned";
-
-				// Also catches documents added or deleted since step 4.
-				const backupCount = await elastic.count({ index: backupName });
-				if (backupCount.count !== sourceCount.count) {
-					throw new Error(
-						`Backup count mismatch: expected ${sourceCount.count} but got ${backupCount.count} in ${backupName}`,
-					);
-				}
-				console.info(`✓ Backed up ${sourceIndex} to ${backupName}`);
-			}
-			actions = [
-				{ remove_index: { index: sourceIndex } },
-				{ add: { index: newIndex, alias: oldIndex } },
-			];
-		}
 
 		// Step 6: Atomic swap (all actions succeed or none do).
 		// No client retries: a retry after an attempt that committed but lost
@@ -281,13 +282,6 @@ export async function elasticReindex(
 			}
 		}
 
-		const attempt = async (step: string, run: () => Promise<unknown>) => {
-			try {
-				await run();
-			} catch (cleanupError) {
-				console.error(`Error during cleanup (${step}):`, cleanupError);
-			}
-		};
 		if (writeBlockAdded) {
 			await attempt("remove write block", () =>
 				elastic.indices.putSettings({
