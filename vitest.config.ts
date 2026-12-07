@@ -22,10 +22,8 @@ export default defineConfig({
 				test: {
 					name: "node",
 					environment: "node",
-					// Unit tests are colocated under src/; root-level tests/ holds
-					// suites that exercise built assets (e.g. the service worker in public/).
-					include: ["src/**/*.test.ts", "tests/**/*.test.ts"],
-					exclude: ["**/*.browser.test.{ts,tsx}", "**/node_modules/**"],
+					include: ["{src,tests}/**/*.test.ts"],
+					exclude: ["**/*.browser.test.{ts,tsx}"],
 				},
 			},
 			{
@@ -45,7 +43,7 @@ export default defineConfig({
 				},
 				test: {
 					name: "browser",
-					include: ["src/**/*.browser.test.{ts,tsx}"],
+					include: ["{src,tests}/**/*.browser.test.{ts,tsx}"],
 					browser: {
 						enabled: true,
 						provider: playwright(),
