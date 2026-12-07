@@ -113,6 +113,11 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 	).length;
 	const isBusy = phase === "checking" || phase === "downloading";
 	const checkFailed = phase === "check-failed";
+	// After a failed check, the action retries the check instead of downloading.
+	const canRunAction = checkFailed || (!isBusy && missingIssues.length > 0);
+	const runAction = checkFailed
+		? () => setCheckAttempt((attempt) => attempt + 1)
+		: () => void downloadIssues(missingIssues);
 	const runProgress =
 		totalThisRun > 0
 			? Math.round(((completedThisRun + activeProgress) / totalThisRun) * 100)
@@ -230,12 +235,8 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 						<button
 							type="button"
 							class="flex min-h-12 w-full items-center gap-3 px-3 py-3 text-left text-xs font-bold uppercase tracking-widest text-slate-300 transition-colors hover:bg-slate-800 hover:text-amber-500 disabled:cursor-not-allowed disabled:text-slate-600 disabled:hover:bg-transparent disabled:hover:text-slate-600"
-							disabled={isBusy || (!checkFailed && missingIssues.length === 0)}
-							onClick={() =>
-								checkFailed
-									? setCheckAttempt((attempt) => attempt + 1)
-									: void downloadIssues(missingIssues)
-							}
+							disabled={!canRunAction}
+							onClick={runAction}
 						>
 							<Icon name="sync" class="h-4 w-4 shrink-0" />
 							<span class="flex flex-col gap-1">

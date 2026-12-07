@@ -214,8 +214,9 @@ function toOfflineComicRecord(
 
 async function ensureOfflineComicRecord(
 	metadata: CachedComicMetadata,
+	existing?: OfflineComicRecord,
 ): Promise<OfflineComicRecord> {
-	const existing = await offlineComics.get(metadata.issueId);
+	existing ??= await offlineComics.get(metadata.issueId);
 	if (existing?.deletionPending) return existing;
 	if (
 		existing &&
@@ -229,25 +230,38 @@ async function ensureOfflineComicRecord(
 	return record;
 }
 
-/** Opens the Cache Storage bucket for offline comic bundles. */
-export async function openComicCache(): Promise<Cache | null> {
-	try {
-		if (typeof caches === "undefined") return null;
-		return await caches.open(COMIC_CACHE_NAME);
-	} catch {
-		return null;
-	}
+/**
+ * Opens the Cache Storage bucket for offline comic bundles. Resolves `null`
+ * when this runtime has no Cache Storage and rejects when it cannot be opened.
+ */
+async function openComicCacheStrict(): Promise<Cache | null> {
+	if (typeof caches === "undefined") return null;
+	return caches.open(COMIC_CACHE_NAME);
 }
 
-/** Complete bundles require both the archive and valid current metadata. */
-export async function isIssueCached(issueId: string): Promise<boolean> {
-	const cache = await openComicCache();
-	if (!cache) return false;
+/** Opens the Cache Storage bucket, or `null` when it is unavailable. */
+export async function openComicCache(): Promise<Cache | null> {
+	return openComicCacheStrict().catch(() => null);
+}
+
+/** Reads every stored part of one bundle; rejects when storage cannot be read. */
+async function readBundleParts(issueId: string, cache: Cache) {
 	const [archive, metadata, record] = await Promise.all([
 		cache.match(getComicDownloadUrl(issueId)),
 		readCachedComicMetadata(issueId, cache),
 		offlineComics.get(issueId),
 	]);
+	return { archive, metadata, record };
+}
+
+/**
+ * Complete bundles require both the archive and valid current metadata.
+ * Rejects when offline storage exists but cannot be read.
+ */
+export async function isIssueCached(issueId: string): Promise<boolean> {
+	const cache = await openComicCacheStrict();
+	if (!cache) return false;
+	const { archive, metadata, record } = await readBundleParts(issueId, cache);
 	return Boolean(
 		archive &&
 			metadata &&
@@ -490,9 +504,10 @@ async function readDownloadResponse(
 	return cbz;
 }
 
-function reportSaveFailure(
+/** Hands a storage failure to `onSaveError`, or rethrows it without one. */
+function reportOrThrow(
 	error: unknown,
-	{ onSaveError }: DownloadIssueOptions,
+	onSaveError: DownloadIssueOptions["onSaveError"],
 	message: string,
 ): void {
 	if (!onSaveError) throw error;
@@ -509,16 +524,16 @@ async function saveForOffline(
 	cache: Cache,
 	cbz: Uint8Array,
 	metadata: ComicCacheMetadataInput,
-	options: DownloadIssueOptions,
+	{ onSaveError }: DownloadIssueOptions,
 ): Promise<Uint8Array> {
 	try {
 		const committed = await commitBundle(cache, cbz, metadata);
 		void requestPersistentStorage().catch(() => false);
 		return committed;
 	} catch (error) {
-		reportSaveFailure(
+		reportOrThrow(
 			error,
-			options,
+			onSaveError,
 			"Could not save comic for offline reading",
 		);
 		return cbz;
@@ -548,19 +563,22 @@ type BundleInspection =
 	| { status: "failed"; error: unknown }
 	| { status: "deletion-pending" }
 	| { status: "missing"; cache: Cache }
-	| { status: "cached"; archive: Response; metadata: CachedComicMetadata };
+	| {
+			status: "cached";
+			archive: Response;
+			metadata: CachedComicMetadata;
+			record?: OfflineComicRecord;
+	  };
 
 async function inspectBundle(issueId: string): Promise<BundleInspection> {
-	if (typeof caches === "undefined") return { status: "unsupported" };
 	try {
-		const cache = await caches.open(COMIC_CACHE_NAME);
-		const [record, archive, metadata] = await Promise.all([
-			offlineComics.get(issueId),
-			cache.match(getComicDownloadUrl(issueId)),
-			readCachedComicMetadata(issueId, cache),
-		]);
+		const cache = await openComicCacheStrict();
+		if (!cache) return { status: "unsupported" };
+		const { archive, metadata, record } = await readBundleParts(issueId, cache);
 		if (record?.deletionPending) return { status: "deletion-pending" };
-		if (archive && metadata) return { status: "cached", archive, metadata };
+		if (archive && metadata) {
+			return { status: "cached", archive, metadata, record };
+		}
 		return { status: "missing", cache };
 	} catch (error) {
 		return { status: "failed", error };
@@ -581,6 +599,7 @@ export async function downloadIssueToCache(
 	metadata?: ComicCacheMetadataInput,
 	options: DownloadIssueOptions = {},
 ): Promise<Uint8Array> {
+	const { onSaveError } = options;
 	const url = getComicDownloadUrl(issueId);
 	const inspection = await inspectBundle(issueId);
 	if (inspection.status === "deletion-pending") {
@@ -589,26 +608,25 @@ export async function downloadIssueToCache(
 		);
 	}
 	if (inspection.status === "cached") {
-		const { archive, metadata: existingMetadata } = inspection;
 		try {
-			await ensureOfflineComicRecord(existingMetadata);
+			await ensureOfflineComicRecord(inspection.metadata, inspection.record);
 		} catch (error) {
-			reportSaveFailure(
+			reportOrThrow(
 				error,
-				options,
+				onSaveError,
 				"Could not repair offline comic record",
 			);
 		}
-		if (existingMetadata.coverState === "pending") {
+		if (inspection.metadata.coverState === "pending") {
 			void retryCachedComicCover(issueId);
 		}
 		onProgress(1);
-		return new Uint8Array(await archive.arrayBuffer());
+		return new Uint8Array(await inspection.archive.arrayBuffer());
 	}
 	if (inspection.status === "failed") {
-		reportSaveFailure(
+		reportOrThrow(
 			inspection.error,
-			options,
+			onSaveError,
 			"Could not check offline storage; reading online without saving",
 		);
 	}

@@ -444,6 +444,19 @@ describe("comic cache utilities", () => {
 			expect(await isIssueCached(issueId)).toBe(false);
 		});
 
+		test("rejects the cached check instead of reporting a missing bundle", async () => {
+			const issueId = trackIssueId(`inspect-check-${crypto.randomUUID()}`);
+			await seedCompleteBundle(issueId);
+			const failure = new Error("cache denied");
+			const openSpy = vi.spyOn(caches, "open").mockRejectedValueOnce(failure);
+			try {
+				await expect(isIssueCached(issueId)).rejects.toBe(failure);
+			} finally {
+				openSpy.mockRestore();
+			}
+			expect(await isIssueCached(issueId)).toBe(true);
+		});
+
 		test("rejects without downloading when no save handler is given", async () => {
 			const issueId = trackIssueId(`inspect-strict-${crypto.randomUUID()}`);
 			const failure = new Error("IndexedDB unavailable");
