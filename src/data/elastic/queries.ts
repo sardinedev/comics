@@ -728,6 +728,8 @@ export type UpdateReadingProgressResult = {
 /**
  * Updates reading progress for an issue, last write wins by client timestamp.
  * Handles state transitions and ignores stale or duplicate client updates.
+ * The archive's page count is stored alongside accepted progress (sync never
+ * populates it), so a stale update can't overwrite it either.
  * Timestamps are capped at the server clock so a device whose clock runs fast
  * can't make its progress unbeatable.
  */
@@ -750,6 +752,9 @@ export async function updateReadingProgress(
           return;
         }
         ctx._source.current_page = params.current_page;
+        if (params.total_pages > 0) {
+          ctx._source.issue_page_count = params.total_pages;
+        }
 		ctx._source.progress_updated_at = params.updated_at;
         ctx._source.last_opened_at = params.updated_at;
         if (params.total_pages > 0 && params.current_page >= params.total_pages) {
