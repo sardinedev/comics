@@ -1,5 +1,5 @@
+import type { Issue, ReadingState } from "@data/comics.types";
 import type { estypes } from "@elastic/elasticsearch";
-import type { Issue } from "../comics.types";
 import { elastic } from "./elastic";
 import { ISSUES_INDEX } from "./models/issue.model";
 
@@ -230,24 +230,59 @@ function hitSources<T>(hits: HitWithSource<T>[]): T[] {
 	return hits.flatMap((hit) => (hit._source ? [hit._source] : []));
 }
 
+/** Whole-series reading-state counts, independent of the requested page. */
+export type SeriesReadingTotals = Record<
+	Exclude<ReadingState, "unread">,
+	number
+>;
+
+type SeriesReadingAggregations = {
+	reading_states: {
+		buckets: Record<keyof SeriesReadingTotals, { doc_count: number }>;
+	};
+};
+
 /**
  * Fetches paginated issues for a series, sorted by issue number ascending.
+ *
+ * `readingTotals` is aggregated over every issue in the series, so it stays
+ * the same whichever page of issue cards is requested.
  */
 export async function getSeriesIssues(
 	seriesId: string,
 	page = 1,
 	pageSize = 24,
-): Promise<{ series: SeriesSummary | null } & PaginatedResult<Issue>> {
+): Promise<
+	{
+		series: SeriesSummary | null;
+		readingTotals: SeriesReadingTotals;
+	} & PaginatedResult<Issue>
+> {
 	const from = (Math.max(1, page) - 1) * pageSize;
 
-	const response = await elastic.search<Issue>({
+	const response = await elastic.search<Issue, SeriesReadingAggregations>({
 		index: ISSUES_INDEX,
 		size: pageSize,
 		from,
 		query: { term: { series_id: seriesId } },
 		sort: [{ issue_number: "asc" }],
 		track_total_hits: true,
+		aggs: {
+			reading_states: {
+				filters: {
+					filters: {
+						read: { term: { reading_state: "read" } },
+						reading: { term: { reading_state: "reading" } },
+					},
+				},
+			},
+		},
 	});
+	const readingBuckets = response.aggregations?.reading_states.buckets;
+	const readingTotals: SeriesReadingTotals = {
+		read: readingBuckets?.read.doc_count ?? 0,
+		reading: readingBuckets?.reading.doc_count ?? 0,
+	};
 
 	const issues = hitSources(response.hits.hits);
 	const total =
@@ -269,7 +304,15 @@ export async function getSeriesIssues(
 			}
 		: null;
 
-	return { series, items: issues, total, page: safePage, pageSize, totalPages };
+	return {
+		series,
+		readingTotals,
+		items: issues,
+		total,
+		page: safePage,
+		pageSize,
+		totalPages,
+	};
 }
 
 /**
