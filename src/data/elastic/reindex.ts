@@ -40,12 +40,12 @@ function elasticErrorStatus(error: unknown): number | undefined {
  * Failure cleanup:
  * The destination index is deleted on failure only when this call created it:
  * - A failed create never deletes anything: the name may belong to a
- *   pre-existing index. If Elasticsearch gave no definitive answer (timeout,
- *   connection error, unacknowledged), a warning asks for a manual check.
+ *   pre-existing index. A warning asks for a manual check.
  * - Failures while copying, validating, or creating the backup alias delete it.
- * - A swap rejected by Elasticsearch (4xx) deletes it. Any other swap failure
- *   (timeout, 5xx, unacknowledged) may have committed, so the destination and
- *   any backup alias are left in place and a warning asks for manual checks.
+ * - A swap rejected by Elasticsearch (4xx other than 408, sent without client
+ *   retries) deletes it. Any other swap failure (timeout, 5xx, connection
+ *   error, unacknowledged) may have committed, so the destination and any
+ *   backup alias are left in place and a warning asks for manual checks.
  *
  * @param oldIndex - The existing index to reindex from
  * @param options - Reindex configuration options
@@ -134,13 +134,18 @@ export async function elasticReindex(
 
 		// Atomic delete + alias (both succeed or both fail). With keepOldIndex,
 		// the old index stays accessible via the backup alias.
+		// No client retries: a retry after an attempt that committed but lost
+		// its response would get a 4xx, which cleanup would read as a rejection.
 		phase = "swapping";
-		const aliasResponse = await elastic.indices.updateAliases({
-			actions: [
-				{ remove_index: { index: oldIndex } },
-				{ add: { index: newIndex, alias: oldIndex } },
-			],
-		});
+		const aliasResponse = await elastic.indices.updateAliases(
+			{
+				actions: [
+					{ remove_index: { index: oldIndex } },
+					{ add: { index: newIndex, alias: oldIndex } },
+				],
+			},
+			{ maxRetries: 0 },
+		);
 
 		if (!aliasResponse.acknowledged) {
 			throw new Error(`Failed to swap ${oldIndex} to ${newIndex}`);
@@ -160,12 +165,20 @@ export async function elasticReindex(
 		const status = elasticErrorStatus(error);
 		try {
 			let owned = phase === "created";
-			if (phase === "creating" && status === undefined) {
+			if (phase === "creating") {
+				// Even a name-collision error may come from a retry of a create
+				// that succeeded, so ownership can't be ruled in or out.
 				console.warn(
-					`Create outcome unknown; ${newIndex} may exist. Verify it was created by this run before deleting it.`,
+					`Create failed; ${newIndex} may exist. Verify whether this run created it before deleting it.`,
 				);
 			} else if (phase === "swapping") {
-				owned = status !== undefined && status >= 400 && status < 500;
+				// A 4xx from the single attempt means Elasticsearch rejected the
+				// swap without applying it. 408 is a timeout, so still ambiguous.
+				owned =
+					status !== undefined &&
+					status >= 400 &&
+					status < 500 &&
+					status !== 408;
 				if (!owned) {
 					console.warn(
 						`Swap outcome unknown; leaving ${newIndex} in place. Verify ${oldIndex} manually.`,
