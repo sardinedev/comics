@@ -40,6 +40,7 @@ import {
 	getComicDownloadUrl,
 	getComicMetadataUrl,
 	isIssueCached,
+	OfflineStorageUnavailableError,
 	openComicCache,
 	parseIssueIdFromDownloadUrl,
 	readCachedComicMetadata,
@@ -414,7 +415,12 @@ describe("comic cache utilities", () => {
 						onSaveError,
 					}),
 				).resolves.toEqual(bytes);
-				expect(onSaveError).toHaveBeenCalledExactlyOnceWith(failure);
+				expect(onSaveError).toHaveBeenCalledExactlyOnceWith(
+					expect.objectContaining({
+						name: "OfflineStorageUnavailableError",
+						cause: failure,
+					}),
+				);
 			} finally {
 				getSpy.mockRestore();
 			}
@@ -437,11 +443,35 @@ describe("comic cache utilities", () => {
 						onSaveError,
 					}),
 				).resolves.toEqual(bytes);
-				expect(onSaveError).toHaveBeenCalledExactlyOnceWith(failure);
+				expect(onSaveError).toHaveBeenCalledExactlyOnceWith(
+					expect.objectContaining({
+						name: "OfflineStorageUnavailableError",
+						cause: failure,
+					}),
+				);
 			} finally {
 				openSpy.mockRestore();
 			}
 			expect(await isIssueCached(issueId)).toBe(false);
+		});
+
+		test("reports nothing when the online download also fails", async () => {
+			const issueId = trackIssueId(`inspect-offline-${crypto.randomUUID()}`);
+			const getSpy = vi
+				.spyOn(offlineComics, "get")
+				.mockRejectedValueOnce(new Error("IndexedDB unavailable"));
+			fetchSpy.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+			const onSaveError = vi.fn();
+			try {
+				await expect(
+					downloadIssueToCache(issueId, () => {}, metadataFor(issueId), {
+						onSaveError,
+					}),
+				).rejects.toThrow("Failed to fetch");
+				expect(onSaveError).not.toHaveBeenCalled();
+			} finally {
+				getSpy.mockRestore();
+			}
 		});
 
 		test("rejects the cached check instead of reporting a missing bundle", async () => {
@@ -464,9 +494,15 @@ describe("comic cache utilities", () => {
 				.spyOn(offlineComics, "get")
 				.mockRejectedValueOnce(failure);
 			try {
-				await expect(
-					downloadIssueToCache(issueId, () => {}, metadataFor(issueId)),
-				).rejects.toBe(failure);
+				const download = downloadIssueToCache(
+					issueId,
+					() => {},
+					metadataFor(issueId),
+				);
+				await expect(download).rejects.toBeInstanceOf(
+					OfflineStorageUnavailableError,
+				);
+				await expect(download).rejects.toMatchObject({ cause: failure });
 				expect(fetchSpy).not.toHaveBeenCalled();
 			} finally {
 				getSpy.mockRestore();

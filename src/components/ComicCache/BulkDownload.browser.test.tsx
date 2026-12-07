@@ -6,11 +6,11 @@ import { render } from "vitest-browser-preact";
 vi.mock("./comicCache.utils", () => ({
 	isIssueCached: vi.fn(),
 	downloadIssueToCache: vi.fn(),
+	OfflineStorageUnavailableError: class extends Error {},
 }));
 
-const { isIssueCached, downloadIssueToCache } = await import(
-	"./comicCache.utils"
-);
+const { isIssueCached, downloadIssueToCache, OfflineStorageUnavailableError } =
+	await import("./comicCache.utils");
 const { BulkDownload } = await import("./BulkDownload");
 
 const mockedIsIssueCached = vi.mocked(isIssueCached);
@@ -196,6 +196,32 @@ describe("BulkDownload", () => {
 		await expect
 			.element(alert.getByRole("link", { name: "Sign in again" }))
 			.toHaveAttribute("href", "/login");
+		await expect
+			.element(page.getByRole("button", { name: "Retry 3 issues" }))
+			.toBeInTheDocument();
+		expect(mockedDownloadIssueToCache).toHaveBeenCalledOnce();
+	});
+
+	test("stops when offline storage becomes unreadable mid-run", async () => {
+		const issues = [
+			...ISSUES,
+			{ issueId: "i3", seriesName: "Saga", issueNumber: 3 },
+		];
+		mockedIsIssueCached.mockResolvedValue(false);
+		mockedDownloadIssueToCache.mockRejectedValue(
+			new OfflineStorageUnavailableError(new Error("denied")),
+		);
+
+		render(<BulkDownload issues={issues} downloadedIssues={issues} />);
+
+		await openOptions();
+		await page
+			.getByRole("button", { name: /Bulk download unread issues/i })
+			.click();
+
+		await expect
+			.element(page.getByRole("alert"))
+			.toHaveTextContent(/Couldn’t read the offline cache/);
 		await expect
 			.element(page.getByRole("button", { name: "Retry 3 issues" }))
 			.toBeInTheDocument();

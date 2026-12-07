@@ -14,6 +14,7 @@ import {
 	type ComicCacheMetadataInput,
 	downloadIssueToCache,
 	isIssueCached,
+	OfflineStorageUnavailableError,
 } from "./comicCache.utils";
 
 /**
@@ -31,7 +32,7 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 		[],
 	);
 	const [stopReason, setStopReason] = useState<
-		"storage-full" | "session-expired" | null
+		"storage-full" | "storage-unavailable" | "session-expired" | null
 	>(null);
 	const [phase, setPhase] = useState<DownloadPhase>("checking");
 	const [activeIssue, setActiveIssue] =
@@ -157,9 +158,11 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 				} catch (error) {
 					const reason = isQuotaExceededError(error)
 						? "storage-full"
-						: error instanceof SessionExpiredError
-							? "session-expired"
-							: null;
+						: error instanceof OfflineStorageUnavailableError
+							? "storage-unavailable"
+							: error instanceof SessionExpiredError
+								? "session-expired"
+								: null;
 					if (reason) {
 						// Every remaining download would fail the same way.
 						failures.push(...targetIssues.slice(index));
@@ -316,6 +319,11 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 										Cache page
 									</a>
 									, then retry.
+								</>
+							) : stopReason === "storage-unavailable" ? (
+								<>
+									Couldn’t read the offline cache, so nothing more was saved.
+									Retry, or keep reading online.
 								</>
 							) : stopReason === "session-expired" ? (
 								<>
