@@ -37,6 +37,14 @@ vi.mock("@elastic/elasticsearch", () => {
 // Import after setting env and mocking
 const reindex = await import("./reindex");
 
+/** Mimics the client's ResponseError shape (statusCode + body.error.type). */
+function responseError(statusCode: number, type: string) {
+	return Object.assign(new Error(type), {
+		statusCode,
+		body: { error: { type } },
+	});
+}
+
 describe("elasticReindex", () => {
 	const testMappings: estypes.MappingTypeMapping = {
 		properties: {
@@ -63,6 +71,7 @@ describe("elasticReindex", () => {
 		elasticState.indices.updateAliases.mockResolvedValue({
 			acknowledged: true,
 		});
+		elasticState.indices.putAlias.mockResolvedValue({ acknowledged: true });
 	});
 
 	it("should successfully reindex with default timestamp suffix", async () => {
@@ -165,11 +174,6 @@ describe("elasticReindex", () => {
 	});
 
 	it("should preserve old index when keepOldIndex=true", async () => {
-		elasticState.indices.putAlias.mockResolvedValue({ acknowledged: true });
-		elasticState.indices.updateAliases.mockResolvedValue({
-			acknowledged: true,
-		});
-
 		await reindex.elasticReindex("old-index", {
 			mappings: testMappings,
 			suffix: "v2",
@@ -191,24 +195,44 @@ describe("elasticReindex", () => {
 		});
 	});
 
-	it("should throw error if alias swap is not acknowledged", async () => {
-		elasticState.indices.updateAliases.mockResolvedValue({
-			acknowledged: false,
-		});
+	it("should not delete a pre-existing destination when create fails", async () => {
+		elasticState.indices.create.mockRejectedValue(
+			responseError(400, "resource_already_exists_exception"),
+		);
 
 		await expect(
 			reindex.elasticReindex("old-index", {
 				mappings: testMappings,
 				suffix: "v2",
 			}),
-		).rejects.toThrow("Failed to swap old-index to old-index_v2");
+		).rejects.toThrow("resource_already_exists_exception");
+
+		expect(elasticState.indices.delete).not.toHaveBeenCalled();
 	});
 
-	it("should clean up new index on failure during create", async () => {
-		const error = new Error("Create failed");
-		elasticState.indices.create.mockRejectedValue(error);
-		elasticState.indices.exists.mockResolvedValueOnce(true); // source exists
-		elasticState.indices.exists.mockResolvedValueOnce(true); // pre-existing destination
+	it("should delete destination when an unacknowledged create was still applied", async () => {
+		elasticState.indices.create.mockResolvedValue({ acknowledged: false });
+
+		await expect(
+			reindex.elasticReindex("old-index", {
+				mappings: testMappings,
+				suffix: "v2",
+			}),
+		).rejects.toThrow("Failed to create index old-index_v2");
+
+		expect(elasticState.indices.exists).toHaveBeenCalledWith({
+			index: "old-index_v2",
+		});
+		expect(elasticState.indices.delete).toHaveBeenCalledWith({
+			index: "old-index_v2",
+		});
+	});
+
+	it("should not delete when create fails and destination was never created", async () => {
+		elasticState.indices.create.mockRejectedValue(new Error("Create failed"));
+		elasticState.indices.exists
+			.mockResolvedValueOnce(true) // source exists
+			.mockResolvedValueOnce(false); // destination absent
 
 		await expect(
 			reindex.elasticReindex("old-index", {
@@ -217,13 +241,26 @@ describe("elasticReindex", () => {
 			}),
 		).rejects.toThrow("Create failed");
 
-		// Pre-existing destination must not be deleted
 		expect(elasticState.indices.delete).not.toHaveBeenCalled();
 	});
 
 	describe.each([false, true])("with keepOldIndex=%s", (keepOldIndex) => {
-		beforeEach(() => {
-			elasticState.indices.putAlias.mockResolvedValue({ acknowledged: true });
+		it("should delete destination when Elasticsearch rejects the swap", async () => {
+			elasticState.indices.updateAliases.mockRejectedValue(
+				responseError(400, "illegal_argument_exception"),
+			);
+
+			await expect(
+				reindex.elasticReindex("old-index", {
+					mappings: testMappings,
+					suffix: "v2",
+					keepOldIndex,
+				}),
+			).rejects.toThrow("illegal_argument_exception");
+
+			expect(elasticState.indices.delete).toHaveBeenCalledWith({
+				index: "old-index_v2",
+			});
 		});
 
 		it("should not delete destination when alias swap fails", async () => {
@@ -239,7 +276,6 @@ describe("elasticReindex", () => {
 				}),
 			).rejects.toThrow("timeout");
 
-			expect(elasticState.indices.updateAliases).toHaveBeenCalled();
 			expect(elasticState.indices.delete).not.toHaveBeenCalled();
 		});
 
@@ -254,9 +290,8 @@ describe("elasticReindex", () => {
 					suffix: "v2",
 					keepOldIndex,
 				}),
-			).rejects.toThrow("Failed to swap");
+			).rejects.toThrow("Failed to swap old-index to old-index_v2");
 
-			expect(elasticState.indices.updateAliases).toHaveBeenCalled();
 			expect(elasticState.indices.delete).not.toHaveBeenCalled();
 		});
 	});
@@ -264,8 +299,6 @@ describe("elasticReindex", () => {
 	it("should clean up new index on failure during reindex", async () => {
 		const error = new Error("Reindex failed");
 		elasticState.reindex.mockRejectedValue(error);
-		elasticState.indices.exists.mockResolvedValueOnce(true); // source exists
-		elasticState.indices.exists.mockResolvedValueOnce(true); // new index exists for cleanup
 		elasticState.indices.delete.mockResolvedValue({
 			acknowledged: true,
 		});
@@ -287,8 +320,6 @@ describe("elasticReindex", () => {
 		elasticState.count
 			.mockResolvedValueOnce({ count: 100 })
 			.mockResolvedValueOnce({ count: 50 });
-		elasticState.indices.exists.mockResolvedValueOnce(true); // source exists
-		elasticState.indices.exists.mockResolvedValueOnce(true); // new index exists for cleanup
 		elasticState.indices.delete.mockResolvedValue({
 			acknowledged: true,
 		});
@@ -310,8 +341,6 @@ describe("elasticReindex", () => {
 		const cleanupError = new Error("Cleanup failed");
 
 		elasticState.reindex.mockRejectedValue(reindexError);
-		elasticState.indices.exists.mockResolvedValueOnce(true); // source exists
-		elasticState.indices.exists.mockResolvedValueOnce(true); // new index exists for cleanup
 		elasticState.indices.delete.mockRejectedValue(cleanupError);
 
 		// Should throw the original reindex error, not the cleanup error
@@ -345,8 +374,6 @@ describe("elasticReindex", () => {
 	it("should throw error if putAlias fails during keepOldIndex", async () => {
 		const error = new Error("putAlias failed");
 		elasticState.indices.putAlias.mockRejectedValue(error);
-		elasticState.indices.exists.mockResolvedValueOnce(true); // source exists
-		elasticState.indices.exists.mockResolvedValueOnce(true); // new index exists for cleanup
 		elasticState.indices.delete.mockResolvedValue({ acknowledged: true });
 
 		await expect(
@@ -375,8 +402,6 @@ describe("elasticReindex", () => {
 
 	it("should wrap non-Error exceptions during reindex", async () => {
 		elasticState.reindex.mockRejectedValue("String error");
-		elasticState.indices.exists.mockResolvedValueOnce(true); // source exists
-		elasticState.indices.exists.mockResolvedValueOnce(false); // new index doesn't exist
 
 		await expect(
 			reindex.elasticReindex("old-index", { mappings: testMappings }),
