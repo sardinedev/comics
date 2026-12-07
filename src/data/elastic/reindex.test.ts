@@ -11,7 +11,6 @@ const elasticState = {
 	mget: vi.fn(),
 	count: vi.fn(),
 	indices: {
-		exists: vi.fn(),
 		resolveIndex: vi.fn(),
 		getSettings: vi.fn(),
 		putSettings: vi.fn(),
