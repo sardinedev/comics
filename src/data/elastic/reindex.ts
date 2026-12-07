@@ -104,7 +104,9 @@ async function isWriteBlocked(index: string): Promise<boolean> {
  * - A swap rejected by Elasticsearch (4xx other than 408, sent without client
  *   retries) rolls back the same way. Any other swap failure (timeout, 5xx,
  *   connection error, unacknowledged) may have committed, so everything is
- *   left in place and a warning asks for manual checks.
+ *   left in place and a warning asks for manual checks. The one exception is
+ *   a write block this call added: it is lifted if the source is still a
+ *   physical index, which means the swap has not committed.
  *
  * @param oldIndex - The public index name or alias to reindex from
  * @param options - Reindex configuration options
@@ -200,6 +202,17 @@ export async function elasticReindex(
 			}
 			backup = "cloned";
 
+			// The clone call can return before its primary starts; count only once
+			// the backup is searchable.
+			const health = await elastic.cluster.health({
+				index: backupName,
+				wait_for_status: "yellow",
+				timeout: "60s",
+			});
+			if (health.timed_out) {
+				throw new Error(`Backup ${backupName} did not become available`);
+			}
+
 			// Also catches documents added or deleted since step 4.
 			const backupCount = await elastic.count({ index: backupName });
 			if (backupCount.count !== sourceCount.count) {
@@ -253,6 +266,14 @@ export async function elasticReindex(
 			: new Error(`Error during reindex from ${oldIndex} to ${newIndex}`);
 	}
 
+	/** Resets the setting to its default rather than leaving an explicit `false`. */
+	function liftWriteBlock() {
+		return elastic.indices.putSettings({
+			index: oldIndex,
+			settings: { "index.blocks.write": null },
+		});
+	}
+
 	/** Rolls back only what this call owns, and never a swap that may have committed. */
 	async function cleanUpFailedReindex(error: unknown) {
 		if (phase === "creating") {
@@ -274,21 +295,14 @@ export async function elasticReindex(
 					`Swap outcome unknown; leaving ${newIndex} in place. Verify ${oldIndex} manually.`,
 				);
 				if (writeBlockAdded) {
-					console.warn(
-						`If ${oldIndex} is still an index, remove its write block to resume writes.`,
-					);
+					await unblockSourceIfStillAnIndex();
 				}
 				return;
 			}
 		}
 
 		if (writeBlockAdded) {
-			await attempt("remove write block", () =>
-				elastic.indices.putSettings({
-					index: oldIndex,
-					settings: { "index.blocks.write": false },
-				}),
-			);
+			await attempt("remove write block", liftWriteBlock);
 		}
 		if (backup === "cloning") {
 			console.warn(
@@ -300,6 +314,24 @@ export async function elasticReindex(
 		if (phase !== "init") {
 			console.info(`Cleaning up failed reindex: deleting ${newIndex}`);
 			await attempt("delete destination", () => elasticDeleteIndex(newIndex));
+		}
+	}
+
+	/**
+	 * After an ambiguous swap, a source that is still a physical index means the
+	 * swap has not committed; leaving it write-blocked would break every app
+	 * write. Once committed, the source is gone and its block is moot.
+	 */
+	async function unblockSourceIfStillAnIndex() {
+		try {
+			if ((await resolveSource(oldIndex)).isAlias) return;
+			await liftWriteBlock();
+			console.warn(`${oldIndex} is still an index; lifted its write block.`);
+		} catch (probeError) {
+			console.error(`Error checking ${oldIndex} after swap:`, probeError);
+			console.warn(
+				`If ${oldIndex} is still an index, remove its write block to resume writes.`,
+			);
 		}
 	}
 }
