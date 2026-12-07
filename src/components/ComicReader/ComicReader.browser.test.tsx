@@ -589,7 +589,6 @@ describe("ComicReader", () => {
 					updatedAt: "2026-08-16T10:00:00.000Z",
 					syncStatus: "synced",
 				},
-				localError: new Error("IndexedDB unavailable"),
 			}));
 
 			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
