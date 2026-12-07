@@ -203,6 +203,26 @@ describe("saveReadingProgress when local storage fails", () => {
 		expect(records.get(other.issueId)).toEqual(other);
 	});
 
+	test("gives up on a stalled online save after the request timeout", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const { saveReadingProgress } = await loadWithFailingStorage();
+		fetchMock.mockImplementation(
+			(_url, init) =>
+				new Promise((_resolve, reject) => {
+					init?.signal?.addEventListener("abort", () =>
+						reject(init.signal?.reason),
+					);
+				}),
+		);
+
+		const save = saveReadingProgress(input, now);
+		const settled = expect(save).rejects.toMatchObject({ reason: "offline" });
+		await vi.advanceTimersByTimeAsync(15_000);
+
+		await settled;
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
 	test("cancels an older online save when a newer one starts", async () => {
 		const { ProgressSaveError, saveReadingProgress } =
 			await loadWithFailingStorage();
@@ -226,6 +246,7 @@ describe("saveReadingProgress when local storage fails", () => {
 		);
 
 		await expect(older).rejects.toBeInstanceOf(ProgressSaveError);
+		await expect(older).rejects.toMatchObject({ reason: "superseded" });
 		await expect(newer).resolves.toMatchObject({
 			status: "saved-online",
 			progress: { currentPage: 9 },

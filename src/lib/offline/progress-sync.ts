@@ -40,12 +40,13 @@ export type SaveReadingProgressResult = {
 
 /**
  * Progress was neither stored on this device (`cause` holds that failure)
- * nor saved to the server (`reason`).
+ * nor saved to the server (`reason`). `superseded` means a newer save for the
+ * same issue cancelled this one.
  */
 export class ProgressSaveError extends Error {
-	readonly reason: ProgressSendFailure;
+	readonly reason: ProgressSendFailure | "superseded";
 
-	constructor(localError: unknown, reason: ProgressSendFailure) {
+	constructor(localError: unknown, reason: ProgressSendFailure | "superseded") {
 		super("Reading progress could not be saved.", { cause: localError });
 		this.name = "ProgressSaveError";
 		this.reason = reason;
@@ -54,6 +55,7 @@ export class ProgressSaveError extends Error {
 
 /** In-flight online fallback saves; a newer save cancels the older one. */
 const onlineSaves = new Map<string, AbortController>();
+const SUPERSEDED = "superseded";
 
 let activeSync: Promise<void> | undefined;
 let syncAgain = false;
@@ -115,19 +117,25 @@ async function saveProgressOnline(
 		"[offline] Could not store reading progress locally",
 		localError,
 	);
-	onlineSaves.get(progress.issueId)?.abort();
+	onlineSaves.get(progress.issueId)?.abort(SUPERSEDED);
 	const controller = new AbortController();
 	onlineSaves.set(progress.issueId, controller);
+	const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 	let outcome: SendOutcome;
 	try {
 		outcome = await sendProgress(progress, controller.signal);
 	} finally {
+		clearTimeout(timeout);
 		if (onlineSaves.get(progress.issueId) === controller) {
 			onlineSaves.delete(progress.issueId);
 		}
 	}
 	if (outcome.kind !== "saved") {
-		throw new ProgressSaveError(localError, outcome.kind);
+		const superseded = controller.signal.reason === SUPERSEDED;
+		throw new ProgressSaveError(
+			localError,
+			superseded ? "superseded" : outcome.kind,
+		);
 	}
 	return {
 		status: "saved-online",
@@ -183,9 +191,9 @@ function isSameSave(record: OfflineProgressRecord) {
 /** Sends one progress request; the server applies its own conflict rules. */
 async function sendProgress(
 	record: OfflineProgressRecord,
-	cancel?: AbortSignal,
+	// A stalled request would otherwise hold the sync lock for every tab.
+	signal: AbortSignal = AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 ): Promise<SendOutcome> {
-	const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
 	let response: Response;
 	try {
 		response = await fetch(
@@ -200,8 +208,7 @@ async function sendProgress(
 				}),
 				// Lets the request finish when the reader navigates away mid-sync.
 				keepalive: true,
-				// A stalled request would otherwise hold the sync lock for every tab.
-				signal: cancel ? AbortSignal.any([cancel, timeout]) : timeout,
+				signal,
 			},
 		);
 	} catch {
