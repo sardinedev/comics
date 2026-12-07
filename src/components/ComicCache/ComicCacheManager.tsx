@@ -310,7 +310,7 @@ export function ComicCacheManager() {
 			<div class="grid gap-px overflow-hidden border border-slate-800 bg-slate-800 sm:grid-cols-3">
 				<div class="bg-slate-900 p-4">
 					<p class="text-[10px] font-bold uppercase tracking-widest text-slate-600">
-						Cached comics
+						Saved comics
 					</p>
 					<p class="mt-2 text-3xl font-black text-white">{comics.length}</p>
 				</div>

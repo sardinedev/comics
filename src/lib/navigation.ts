@@ -1,4 +1,4 @@
-export type PrimaryNavItem = { href: string; label: string };
+type PrimaryNavItem = { href: string; label: string };
 
 /** Primary navigation. The saved-comics page keeps its `/cache` route. */
 export const PRIMARY_NAV: readonly PrimaryNavItem[] = [

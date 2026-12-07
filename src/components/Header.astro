@@ -5,6 +5,10 @@ import { SyncStatus } from "@components/SyncStatus";
 import { isActiveRoute, PRIMARY_NAV } from "@lib/navigation";
 
 const { pathname } = Astro.url;
+
+// Shared by the Menu button and the nav links
+const navItemClass =
+	"text-xs font-bold uppercase tracking-widest text-slate-400 transition-colors hover:text-amber-500 focus-visible:text-amber-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500";
 ---
 
 <header
@@ -23,24 +27,28 @@ const { pathname } = Astro.url;
 				type="button"
 				popovertarget="primary-menu"
 				aria-controls="primary-menu"
-				class="menu-button flex h-12 items-center px-2 text-xs font-bold uppercase tracking-widest text-slate-400 transition-colors hover:text-amber-500 focus-visible:text-amber-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 sm:hidden"
+				class:list={[
+					"menu-button flex h-12 items-center px-2 sm:hidden",
+					navItemClass,
+				]}
 			>
 				Menu
 			</button>
 			<ul id="primary-menu" popover="auto" class="primary-menu">
-				{
-					PRIMARY_NAV.map(({ href, label }) => (
-						<li>
-							<a
-								href={href}
-								aria-current={isActiveRoute(pathname, href) ? "page" : undefined}
-								class="flex min-h-12 items-center px-3 text-xs font-bold uppercase tracking-widest text-slate-400 transition-colors hover:text-amber-500 focus-visible:text-amber-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 aria-[current=page]:text-amber-500 sm:min-h-0 sm:px-0 sm:py-3"
-							>
-								{label}
-							</a>
-						</li>
-					))
-				}
+				{PRIMARY_NAV.map(({ href, label }) => (
+	<li>
+		<a
+			href={href}
+			aria-current={isActiveRoute(pathname, href) ? "page" : undefined}
+			class:list={[
+				"flex min-h-12 items-center px-3 aria-[current=page]:text-amber-500 sm:min-h-0 sm:px-0 sm:py-3",
+				navItemClass,
+			]}
+		>
+			{label}
+		</a>
+	</li>
+))}
 			</ul>
 		</nav>
 
@@ -74,38 +82,39 @@ const { pathname } = Astro.url;
 <SearchBar client:only="preact" />
 
 <style>
-	/* Below sm the list is a popover under the Menu button. The first inset is
+/* Below sm the list is a popover under the Menu button. The first inset is
 	   the fallback for browsers without anchor positioning. */
-	.menu-button {
-		anchor-name: --primary-menu;
+.menu-button {
+	anchor-name: --primary-menu;
+}
+.primary-menu {
+	margin: 0;
+	list-style: none;
+	position: fixed;
+	inset: auto;
+	inset-block-start: 4.5rem;
+	/* biome-ignore lint/suspicious/noDuplicateProperties: fallback for browsers without anchor() */
+	inset-block-start: anchor(--primary-menu bottom);
+	inset-inline-start: 1rem;
+	inline-size: min(16rem, calc(100dvw - 2rem));
+	padding: 0.5rem;
+	background: var(--color-slate-900);
+	border-top: 2px solid var(--color-amber-500);
+	box-shadow: 0 20px 25px -5px #000;
+}
+/* sm and up: the same list is inline nav content, not a popover */
+@media (min-width: 640px) {
+	.primary-menu:not(:popover-open) {
+		display: flex;
+		gap: 1.5rem;
+		position: static;
+		inline-size: auto;
+		padding: 0;
+		background: transparent;
+		border: 0;
+		box-shadow: none;
 	}
-	.primary-menu {
-		margin: 0;
-		list-style: none;
-		position: fixed;
-		inset: auto;
-		inset-block-start: 4.5rem;
-		inset-block-start: anchor(--primary-menu bottom);
-		inset-inline-start: 1rem;
-		inline-size: min(16rem, calc(100dvw - 2rem));
-		padding: 0.5rem;
-		background: var(--color-slate-900);
-		border-top: 2px solid var(--color-amber-500);
-		box-shadow: 0 20px 25px -5px #000;
-	}
-	/* sm and up: the same list is inline nav content, not a popover */
-	@media (min-width: 640px) {
-		.primary-menu:not(:popover-open) {
-			display: flex;
-			gap: 1.5rem;
-			position: static;
-			inline-size: auto;
-			padding: 0;
-			background: transparent;
-			border: 0;
-			box-shadow: none;
-		}
-	}
+}
 </style>
 
 <script>
@@ -113,5 +122,12 @@ document.addEventListener("click", (e) => {
 	if ((e.target as Element)?.closest("#header-search-btn")) {
 		window.dispatchEvent(new CustomEvent("open-search"));
 	}
+});
+
+// The menu is a popover only below sm; close it when the viewport grows so it
+// cannot linger as an overlay next to the inline nav.
+window.matchMedia("(min-width: 640px)").addEventListener("change", (e) => {
+	if (e.matches)
+		document.querySelector<HTMLElement>("#primary-menu")?.hidePopover();
 });
 </script>
