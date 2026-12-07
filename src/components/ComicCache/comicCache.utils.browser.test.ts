@@ -398,6 +398,110 @@ describe("comic cache utilities", () => {
 		).toBeUndefined();
 	});
 
+	describe("when offline storage cannot be inspected", () => {
+		test("reads online and reports the failure when IndexedDB is denied", async () => {
+			const issueId = trackIssueId(`inspect-idb-${crypto.randomUUID()}`);
+			const failure = new DOMException("denied", "SecurityError");
+			const getSpy = vi
+				.spyOn(offlineComics, "get")
+				.mockRejectedValueOnce(failure);
+			const bytes = new Uint8Array([5, 6, 7]);
+			fetchSpy.mockResolvedValueOnce(new Response(bytes));
+			const onSaveError = vi.fn();
+			try {
+				await expect(
+					downloadIssueToCache(issueId, () => {}, metadataFor(issueId), {
+						onSaveError,
+					}),
+				).resolves.toEqual(bytes);
+				expect(onSaveError).toHaveBeenCalledExactlyOnceWith(failure);
+			} finally {
+				getSpy.mockRestore();
+			}
+			expect(await offlineComics.get(issueId)).toBeUndefined();
+			const cache = await caches.open(COMIC_CACHE_NAME);
+			expect(await cache.match(getComicDownloadUrl(issueId))).toBeUndefined();
+			expect(await cache.match(getComicMetadataUrl(issueId))).toBeUndefined();
+		});
+
+		test("reads online and reports the failure when Cache Storage cannot open", async () => {
+			const issueId = trackIssueId(`inspect-cache-${crypto.randomUUID()}`);
+			const failure = new Error("cache denied");
+			const openSpy = vi.spyOn(caches, "open").mockRejectedValueOnce(failure);
+			const bytes = new Uint8Array([1, 1, 2]);
+			fetchSpy.mockResolvedValueOnce(new Response(bytes));
+			const onSaveError = vi.fn();
+			try {
+				await expect(
+					downloadIssueToCache(issueId, () => {}, metadataFor(issueId), {
+						onSaveError,
+					}),
+				).resolves.toEqual(bytes);
+				expect(onSaveError).toHaveBeenCalledExactlyOnceWith(failure);
+			} finally {
+				openSpy.mockRestore();
+			}
+			expect(await isIssueCached(issueId)).toBe(false);
+		});
+
+		test("rejects without downloading when no save handler is given", async () => {
+			const issueId = trackIssueId(`inspect-strict-${crypto.randomUUID()}`);
+			const failure = new Error("IndexedDB unavailable");
+			const getSpy = vi
+				.spyOn(offlineComics, "get")
+				.mockRejectedValueOnce(failure);
+			try {
+				await expect(
+					downloadIssueToCache(issueId, () => {}, metadataFor(issueId)),
+				).rejects.toBe(failure);
+				expect(fetchSpy).not.toHaveBeenCalled();
+			} finally {
+				getSpy.mockRestore();
+			}
+		});
+
+		test("serves a cached archive when its record cannot be repaired", async () => {
+			const issueId = trackIssueId(`inspect-repair-${crypto.randomUUID()}`);
+			const bytes = new Uint8Array([3, 1, 4]);
+			await seedCompleteBundle(issueId, bytes);
+			await offlineComics.delete(issueId);
+			const failure = new Error("projection write failed");
+			const putSpy = vi
+				.spyOn(offlineComics, "put")
+				.mockRejectedValueOnce(failure);
+			const onSaveError = vi.fn();
+			try {
+				await expect(
+					downloadIssueToCache(issueId, () => {}, metadataFor(issueId), {
+						onSaveError,
+					}),
+				).resolves.toEqual(bytes);
+				expect(onSaveError).toHaveBeenCalledExactlyOnceWith(failure);
+				expect(fetchSpy).toHaveBeenCalledOnce();
+			} finally {
+				putSpy.mockRestore();
+			}
+		});
+
+		test("still refuses to recreate a bundle known to be pending deletion", async () => {
+			const issueId = trackIssueId(`inspect-pending-${crypto.randomUUID()}`);
+			await seedCompleteBundle(issueId);
+			const record = await offlineComics.get(issueId);
+			assertDefined(record, "expected an offline-comics projection record");
+			await offlineComics.put({ ...record, deletionPending: true });
+			const onSaveError = vi.fn();
+
+			await expect(
+				downloadIssueToCache(issueId, () => {}, metadataFor(issueId), {
+					onSaveError,
+				}),
+			).rejects.toThrow("Comic deletion is pending");
+			expect(onSaveError).not.toHaveBeenCalled();
+			expect(fetchSpy).toHaveBeenCalledOnce();
+			await deleteCachedIssue(issueId);
+		});
+	});
+
 	test("asks for sign-in and saves nothing when the session expired", async () => {
 		const issueId = trackIssueId(`expired-${crypto.randomUUID()}`);
 		fetchSpy.mockResolvedValueOnce(expiredSessionResponse());

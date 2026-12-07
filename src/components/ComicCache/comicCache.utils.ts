@@ -490,6 +490,16 @@ async function readDownloadResponse(
 	return cbz;
 }
 
+function reportSaveFailure(
+	error: unknown,
+	{ onSaveError }: DownloadIssueOptions,
+	message: string,
+): void {
+	if (!onSaveError) throw error;
+	console.warn(`[offline] ${message}`, error);
+	onSaveError(error);
+}
+
 /**
  * Commits the bundle, then asks the browser to keep it. When `onSaveError` is
  * given, a failed save is reported there and the downloaded bytes are
@@ -499,32 +509,71 @@ async function saveForOffline(
 	cache: Cache,
 	cbz: Uint8Array,
 	metadata: ComicCacheMetadataInput,
-	{ onSaveError }: DownloadIssueOptions,
+	options: DownloadIssueOptions,
 ): Promise<Uint8Array> {
 	try {
 		const committed = await commitBundle(cache, cbz, metadata);
 		void requestPersistentStorage().catch(() => false);
 		return committed;
 	} catch (error) {
-		if (!onSaveError) throw error;
-		console.warn("[offline] Could not save comic for offline reading", error);
-		onSaveError(error);
+		reportSaveFailure(
+			error,
+			options,
+			"Could not save comic for offline reading",
+		);
 		return cbz;
 	}
 }
 
 export type DownloadIssueOptions = {
 	/**
-	 * Receives a failed save (for example, storage is full) instead of the
-	 * download rejecting. The reader uses this so reading never depends on
-	 * saving.
+	 * Receives a failed save or offline-storage check (for example, storage is
+	 * full or IndexedDB is denied) instead of the download rejecting. The
+	 * reader uses this so reading never depends on offline storage.
 	 */
 	onSaveError?: (error: unknown) => void;
 };
 
 /**
+ * What offline storage knows about an issue before downloading it.
+ *
+ * - `unsupported`: this runtime has no Cache Storage; nothing is saved.
+ * - `failed`: storage exists but could not be read (for example, IndexedDB is
+ *   denied), so whether the bundle exists or is pending deletion is unknown.
+ * - `deletion-pending`: an earlier deletion must finish before re-downloading.
+ * - `missing` / `cached`: the bundle can be committed or served.
+ */
+type BundleInspection =
+	| { status: "unsupported" }
+	| { status: "failed"; error: unknown }
+	| { status: "deletion-pending" }
+	| { status: "missing"; cache: Cache }
+	| { status: "cached"; archive: Response; metadata: CachedComicMetadata };
+
+async function inspectBundle(issueId: string): Promise<BundleInspection> {
+	if (typeof caches === "undefined") return { status: "unsupported" };
+	try {
+		const cache = await caches.open(COMIC_CACHE_NAME);
+		const [record, archive, metadata] = await Promise.all([
+			offlineComics.get(issueId),
+			cache.match(getComicDownloadUrl(issueId)),
+			readCachedComicMetadata(issueId, cache),
+		]);
+		if (record?.deletionPending) return { status: "deletion-pending" };
+		if (archive && metadata) return { status: "cached", archive, metadata };
+		return { status: "missing", cache };
+	} catch (error) {
+		return { status: "failed", error };
+	}
+}
+
+/**
  * Downloads and atomically commits the required archive + metadata records.
  * Optional cover failures produce a readable bundle with a pending retry state.
+ *
+ * If offline storage cannot be inspected, the failure goes to
+ * `options.onSaveError` (or rejects without it) and the archive is downloaded
+ * without being saved, because an unknown bundle may be pending deletion.
  */
 export async function downloadIssueToCache(
 	issueId: string,
@@ -533,25 +582,35 @@ export async function downloadIssueToCache(
 	options: DownloadIssueOptions = {},
 ): Promise<Uint8Array> {
 	const url = getComicDownloadUrl(issueId);
-	const cache = await openComicCache();
-	if (cache && (await offlineComics.get(issueId))?.deletionPending) {
+	const inspection = await inspectBundle(issueId);
+	if (inspection.status === "deletion-pending") {
 		throw new Error(
 			"Comic deletion is pending. Retry deletion before downloading.",
 		);
 	}
-	const [cached, existingMetadata] = cache
-		? await Promise.all([
-				cache.match(url),
-				readCachedComicMetadata(issueId, cache),
-			])
-		: [undefined, null];
-	if (cached && existingMetadata) {
-		await ensureOfflineComicRecord(existingMetadata);
+	if (inspection.status === "cached") {
+		const { archive, metadata: existingMetadata } = inspection;
+		try {
+			await ensureOfflineComicRecord(existingMetadata);
+		} catch (error) {
+			reportSaveFailure(
+				error,
+				options,
+				"Could not repair offline comic record",
+			);
+		}
 		if (existingMetadata.coverState === "pending") {
 			void retryCachedComicCover(issueId);
 		}
 		onProgress(1);
-		return new Uint8Array(await cached.arrayBuffer());
+		return new Uint8Array(await archive.arrayBuffer());
+	}
+	if (inspection.status === "failed") {
+		reportSaveFailure(
+			inspection.error,
+			options,
+			"Could not check offline storage; reading online without saving",
+		);
 	}
 
 	if (!metadata || metadata.issueId !== issueId) {
@@ -575,6 +634,6 @@ export async function downloadIssueToCache(
 	}
 
 	const cbz = await readDownloadResponse(response, onProgress);
-	if (!cache) return cbz;
-	return saveForOffline(cache, cbz, metadata, options);
+	if (inspection.status !== "missing") return cbz;
+	return saveForOffline(inspection.cache, cbz, metadata, options);
 }

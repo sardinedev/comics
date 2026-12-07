@@ -8,8 +8,16 @@ export type BulkDownloadProps = {
 	downloadedIssues: ComicCacheMetadataInput[];
 };
 
-/** UI phase for checking cache state or downloading unread issues. */
-export type DownloadPhase = "checking" | "idle" | "downloading";
+/**
+ * UI phase for checking cache state or downloading unread issues.
+ * `check-failed` means offline storage could not be read and the check can be
+ * retried.
+ */
+export type DownloadPhase =
+	| "checking"
+	| "check-failed"
+	| "idle"
+	| "downloading";
 
 /** Text shown for the primary cache action inside the options menu. */
 export type DownloadActionCopy = {

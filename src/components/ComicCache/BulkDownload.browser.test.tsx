@@ -202,6 +202,41 @@ describe("BulkDownload", () => {
 		expect(mockedDownloadIssueToCache).toHaveBeenCalledOnce();
 	});
 
+	test("offers a retry when the cache check fails", async () => {
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+		mockedIsIssueCached.mockRejectedValueOnce(
+			new DOMException("denied", "SecurityError"),
+		);
+		mockedIsIssueCached.mockImplementation(async (issueId) => issueId === "i1");
+
+		render(<BulkDownload issues={ISSUES} downloadedIssues={ISSUES} />);
+
+		await openOptions();
+
+		await expect
+			.element(page.getByRole("alert"))
+			.toHaveTextContent(/Couldn’t read the offline cache/);
+		await expect
+			.element(page.getByRole("group", { name: "Cache status unknown" }))
+			.toBeInTheDocument();
+		const retry = page.getByRole("button", { name: /Retry cache check/i });
+		await expect.element(retry).toBeEnabled();
+
+		await retry.click();
+
+		await expect
+			.element(page.getByRole("group", { name: "1 of 2 downloaded" }))
+			.toBeInTheDocument();
+		await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+		await expect
+			.element(
+				page.getByRole("button", { name: /Bulk download unread issues/i }),
+			)
+			.toBeEnabled();
+		expect(mockedDownloadIssueToCache).not.toHaveBeenCalled();
+		warnSpy.mockRestore();
+	});
+
 	test("shows total downloaded count when no unread issues are eligible", async () => {
 		mockedIsIssueCached.mockResolvedValue(true);
 

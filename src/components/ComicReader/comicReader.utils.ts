@@ -47,8 +47,8 @@ export function getMimeType(name: string): string {
  * - Returns the cached archive immediately on cache hit (progress jumps to 1).
  * - On cache miss, streams the response body to report download progress,
  *   then stores the archive in the cache for future offline reads. A failed
- *   save (for example, storage is full) goes to `options.onSaveError` and
- *   never blocks reading.
+ *   save or storage check (for example, storage is full or IndexedDB is
+ *   denied) goes to `options.onSaveError` and never blocks reading.
  * - Falls back to {@link Response.arrayBuffer} when the response has no
  *   readable stream body.
  *
