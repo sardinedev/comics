@@ -83,9 +83,10 @@ export type ElasticReindexOptions = {
 	/** Optional index settings (defaults to `DEFAULT_INDEX_SETTINGS`). */
 	settings?: estypes.IndicesIndexSettings;
 	/**
-	 * If true, preserves the old index by creating a backup alias (default: false).
+	 * If true, keeps the old data readable as `${index}_old_${suffix}` (default: false).
 	 *
-	 * The backup alias name is derived from the source index and chosen suffix.
+	 * A physical source index is cloned (read-only) to that name; a source
+	 * reached through an alias is kept and given that name as an extra alias.
 	 */
 	keepOldIndex?: boolean;
 };
