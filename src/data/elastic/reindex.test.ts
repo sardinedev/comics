@@ -210,39 +210,38 @@ describe("elasticReindex", () => {
 		expect(elasticState.indices.delete).not.toHaveBeenCalled();
 	});
 
-	it("should delete destination when an unacknowledged create was still applied", async () => {
-		elasticState.indices.create.mockResolvedValue({ acknowledged: false });
+	it.each([
+		[
+			"times out",
+			() =>
+				elasticState.indices.create.mockRejectedValue(
+					new Error("Request timed out"),
+				),
+			"Request timed out",
+		],
+		[
+			"is unacknowledged",
+			() =>
+				elasticState.indices.create.mockResolvedValue({ acknowledged: false }),
+			"Failed to create index old-index_v2",
+		],
+	])(
+		"should not delete an existing destination when create %s",
+		async (_, mockCreate, message) => {
+			mockCreate();
+			// Destination exists, but this run cannot prove it created it
+			elasticState.indices.exists.mockResolvedValue(true);
 
-		await expect(
-			reindex.elasticReindex("old-index", {
-				mappings: testMappings,
-				suffix: "v2",
-			}),
-		).rejects.toThrow("Failed to create index old-index_v2");
+			await expect(
+				reindex.elasticReindex("old-index", {
+					mappings: testMappings,
+					suffix: "v2",
+				}),
+			).rejects.toThrow(message);
 
-		expect(elasticState.indices.exists).toHaveBeenCalledWith({
-			index: "old-index_v2",
-		});
-		expect(elasticState.indices.delete).toHaveBeenCalledWith({
-			index: "old-index_v2",
-		});
-	});
-
-	it("should not delete when create fails and destination was never created", async () => {
-		elasticState.indices.create.mockRejectedValue(new Error("Create failed"));
-		elasticState.indices.exists
-			.mockResolvedValueOnce(true) // source exists
-			.mockResolvedValueOnce(false); // destination absent
-
-		await expect(
-			reindex.elasticReindex("old-index", {
-				mappings: testMappings,
-				suffix: "v2",
-			}),
-		).rejects.toThrow("Create failed");
-
-		expect(elasticState.indices.delete).not.toHaveBeenCalled();
-	});
+			expect(elasticState.indices.delete).not.toHaveBeenCalled();
+		},
+	);
 
 	describe.each([false, true])("with keepOldIndex=%s", (keepOldIndex) => {
 		it("should delete destination when Elasticsearch rejects the swap", async () => {

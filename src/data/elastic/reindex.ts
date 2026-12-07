@@ -6,17 +6,10 @@ import {
 } from "./elastic";
 import type { ElasticReindexOptions } from "./elastic.types";
 
-/** Reads the HTTP status and ES error type from a client `ResponseError`. */
-function elasticErrorInfo(error: unknown): { status?: number; type?: string } {
-	if (typeof error !== "object" || error === null) return {};
-	const { statusCode, body } = error as {
-		statusCode?: unknown;
-		body?: { error?: { type?: unknown } };
-	};
-	return {
-		status: typeof statusCode === "number" ? statusCode : undefined,
-		type: typeof body?.error?.type === "string" ? body.error.type : undefined,
-	};
+/** Reads the HTTP status from a client `ResponseError`, if Elasticsearch responded. */
+function elasticErrorStatus(error: unknown): number | undefined {
+	const statusCode = (error as { statusCode?: unknown } | null)?.statusCode;
+	return typeof statusCode === "number" ? statusCode : undefined;
 }
 
 /**
@@ -46,9 +39,9 @@ function elasticErrorInfo(error: unknown): { status?: number; type?: string } {
  *
  * Failure cleanup:
  * The destination index is deleted on failure only when this call created it:
- * - A create that fails because the name is taken leaves that index untouched.
- *   Any other create failure deletes the destination if it exists anyway
- *   (e.g. an unacknowledged or timed-out create that was still applied).
+ * - A failed create never deletes anything: the name may belong to a
+ *   pre-existing index. If Elasticsearch gave no definitive answer (timeout,
+ *   connection error, unacknowledged), a warning asks for a manual check.
  * - Failures while copying, validating, or creating the backup alias delete it.
  * - A swap rejected by Elasticsearch (4xx) deletes it. Any other swap failure
  *   (timeout, 5xx, unacknowledged) may have committed, so the destination and
@@ -75,7 +68,7 @@ export async function elasticReindex(
 	const indexSuffix = suffix ?? timestampMs.toString();
 	const newIndex = `${oldIndex}_${indexSuffix}`;
 
-	// "creating": create may have been applied even if it failed.
+	// "creating": ownership unproven; never delete.
 	// "created": destination is owned by this call and safe to delete on failure.
 	// "swapping": swap may have committed unless Elasticsearch rejected it.
 	let phase: "init" | "creating" | "created" | "swapping" = "init";
@@ -164,13 +157,13 @@ export async function elasticReindex(
 		);
 		// Only delete a destination created by this invocation, and never one
 		// that may already be the active index.
-		const { status, type } = elasticErrorInfo(error);
+		const status = elasticErrorStatus(error);
 		try {
 			let owned = phase === "created";
-			if (phase === "creating") {
-				owned =
-					type !== "resource_already_exists_exception" &&
-					(await elasticIndexExists(newIndex));
+			if (phase === "creating" && status === undefined) {
+				console.warn(
+					`Create outcome unknown; ${newIndex} may exist. Verify it was created by this run before deleting it.`,
+				);
 			} else if (phase === "swapping") {
 				owned = status !== undefined && status >= 400 && status < 500;
 				if (!owned) {
