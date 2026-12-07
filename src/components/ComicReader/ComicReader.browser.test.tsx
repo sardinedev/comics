@@ -169,9 +169,12 @@ beforeEach(() => {
 		async (_issueId, pageNumber) => Math.max(1, pageNumber),
 	);
 	mockedSaveReadingProgress.mockImplementation(async (input) => ({
-		...input,
-		updatedAt: "2026-08-16T10:00:00.000Z",
-		syncStatus: "pending",
+		status: "queued",
+		progress: {
+			...input,
+			updatedAt: "2026-08-16T10:00:00.000Z",
+			syncStatus: "pending",
+		},
 	}));
 });
 
@@ -575,6 +578,76 @@ describe("ComicReader", () => {
 					),
 				).toEqual([1, 2]);
 			});
+		});
+
+		test("says when progress is saved online only and keeps reading", async () => {
+			setupHappyPath(3);
+			mockedSaveReadingProgress.mockImplementation(async (input) => ({
+				status: "saved-online",
+				progress: {
+					...input,
+					updatedAt: "2026-08-16T10:00:00.000Z",
+					syncStatus: "synced",
+				},
+				localError: new Error("IndexedDB unavailable"),
+			}));
+
+			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+
+			await expect
+				.element(page.getByRole("status"))
+				.toHaveTextContent("saved online only");
+			await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+			await userEvent.keyboard("{ArrowRight}");
+			await expect
+				.element(page.getByRole("img", { name: "Page 2" }))
+				.toHaveAttribute("data-current-page", "true");
+		});
+
+		test("warns when progress can't be saved anywhere and retries", async () => {
+			setupHappyPath(3);
+			vi.spyOn(console, "warn").mockImplementation(() => undefined);
+			mockedSaveReadingProgress.mockRejectedValueOnce(
+				new Error("storage and network failed"),
+			);
+
+			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+
+			const alert = page.getByRole("alert");
+			await expect.element(alert).toHaveTextContent("couldn’t be saved");
+			await expect
+				.element(page.getByText(/saved online only/))
+				.not.toBeInTheDocument();
+
+			await alert.getByRole("button", { name: "Retry" }).click();
+
+			await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+			expect(
+				mockedSaveReadingProgress.mock.calls.map(
+					([input]) => input.currentPage,
+				),
+			).toEqual([1, 1]);
+		});
+
+		test("ignores a slower, older save result", async () => {
+			setupHappyPath(3);
+			vi.spyOn(console, "warn").mockImplementation(() => undefined);
+			const firstSave = Promise.withResolvers<never>();
+			mockedSaveReadingProgress.mockReturnValueOnce(firstSave.promise);
+
+			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await expect
+				.element(page.getByRole("img", { name: "Page 1" }))
+				.toBeInTheDocument();
+			await userEvent.keyboard("{ArrowRight}");
+			await vi.waitFor(() => {
+				expect(mockedSaveReadingProgress).toHaveBeenCalledTimes(2);
+			});
+
+			firstSave.reject(new Error("stale failure"));
+			await new Promise((resolve) => window.setTimeout(resolve, 50));
+
+			await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
 		});
 	});
 });

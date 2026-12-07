@@ -87,11 +87,14 @@ describe("saveReadingProgress", () => {
 		);
 
 		expect(saved).toEqual({
-			issueId: "issue/1",
-			currentPage: 8,
-			totalPages: 20,
-			updatedAt: "2026-08-16T12:34:56.000Z",
-			syncStatus: "pending",
+			status: "queued",
+			progress: {
+				issueId: "issue/1",
+				currentPage: 8,
+				totalPages: 20,
+				updatedAt: "2026-08-16T12:34:56.000Z",
+				syncStatus: "pending",
+			},
 		});
 		await settle();
 		expect(fetchMock).toHaveBeenCalledWith(
@@ -120,6 +123,110 @@ describe("saveReadingProgress", () => {
 		await expect(saveReadingProgress(input)).rejects.toThrow(message);
 		expect(records.size).toBe(0);
 	});
+});
+
+describe("saveReadingProgress when local storage fails", () => {
+	const input = { issueId: "issue/1", currentPage: 8, totalPages: 20 };
+	const now = new Date("2026-08-16T12:34:56.000Z");
+	const localError = new DOMException("denied", "SecurityError");
+
+	/** Loads the sync module with every local progress write failing. */
+	async function loadWithFailingStorage() {
+		const sync = await loadSync();
+		const { offlineProgress } = await import("./database");
+		vi.spyOn(offlineProgress, "put").mockRejectedValue(localError);
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		return sync;
+	}
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	test("saves straight to the server once, without queueing", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const { saveReadingProgress } = await loadWithFailingStorage();
+		fetchMock.mockResolvedValue(savedResponse(8, now.toISOString()));
+
+		await expect(saveReadingProgress(input, now)).resolves.toEqual({
+			status: "saved-online",
+			progress: {
+				...input,
+				updatedAt: now.toISOString(),
+				syncStatus: "synced",
+			},
+			localError,
+		});
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+			"/api/comic/issue%2F1/progress",
+			expect.objectContaining({
+				method: "PATCH",
+				body: JSON.stringify({
+					current_page: 8,
+					total_pages: 20,
+					updated_at: now.toISOString(),
+				}),
+			}),
+		);
+		expect(records.size).toBe(0);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	test("reports the server's newer progress from another device", async () => {
+		const { saveReadingProgress } = await loadWithFailingStorage();
+		fetchMock.mockResolvedValue(
+			Response.json({
+				ok: true,
+				applied: false,
+				stale: true,
+				current_page: 19,
+				updated_at: "2026-08-16T13:00:00.000Z",
+			}),
+		);
+
+		const result = await saveReadingProgress(input, now);
+
+		expect(result).toMatchObject({
+			status: "saved-online",
+			progress: { currentPage: 19, updatedAt: "2026-08-16T13:00:00.000Z" },
+		});
+	});
+
+	test("leaves existing pending records alone", async () => {
+		const { saveReadingProgress } = await loadWithFailingStorage();
+		const other = { ...pending, issueId: "issue-2" };
+		records.set(other.issueId, other);
+		fetchMock.mockResolvedValue(savedResponse(8, now.toISOString()));
+
+		await saveReadingProgress(input, now);
+
+		expect(fetchMock).toHaveBeenCalledOnce();
+		expect(records.get(other.issueId)).toEqual(other);
+	});
+
+	test.each([
+		["offline", () => Promise.reject(new TypeError("Failed to fetch"))],
+		["retry", async () => new Response(null, { status: 503 })],
+		["retry", async () => Response.json({ ok: true })],
+		["rejected", async () => new Response(null, { status: 422 })],
+		["auth-required", async () => expiredSessionResponse()],
+	] as const)(
+		"rejects with reason %s when the server request fails too",
+		async (reason, respond) => {
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+			const { ProgressSaveError, saveReadingProgress } =
+				await loadWithFailingStorage();
+			fetchMock.mockImplementation(respond);
+
+			const save = saveReadingProgress(input, now);
+
+			await expect(save).rejects.toBeInstanceOf(ProgressSaveError);
+			await expect(save).rejects.toMatchObject({ reason, localError });
+			expect(fetchMock).toHaveBeenCalledOnce();
+			expect(records.size).toBe(0);
+			expect(vi.getTimerCount()).toBe(0);
+		},
+	);
 });
 
 describe("syncPendingProgress", () => {
