@@ -11,6 +11,7 @@ const elasticState = {
 	mget: vi.fn(),
 	count: vi.fn(),
 	indices: {
+		exists: vi.fn(),
 		resolveIndex: vi.fn(),
 		getSettings: vi.fn(),
 		putSettings: vi.fn(),
@@ -71,6 +72,7 @@ describe("elasticReindex", () => {
 			data_streams: [],
 		});
 		elasticState.indices.getSettings.mockResolvedValue({});
+		elasticState.indices.exists.mockResolvedValue(false); // backup name free
 		elasticState.indices.addBlock.mockResolvedValue({ acknowledged: true });
 		elasticState.indices.clone.mockResolvedValue({ acknowledged: true });
 		elasticState.cluster.health.mockResolvedValue({ timed_out: false });
@@ -332,6 +334,44 @@ describe("elasticReindex", () => {
 		});
 	});
 
+	it.each([false, true])(
+		"should refuse an occupied backup name before creating anything (alias source: %s)",
+		async (isAlias) => {
+			if (isAlias) {
+				elasticState.indices.resolveIndex.mockResolvedValue({
+					indices: [],
+					aliases: [{ name: "old-index", indices: ["old-index_v1"] }],
+					data_streams: [],
+				});
+			}
+			elasticState.indices.exists.mockResolvedValue(true);
+
+			await expect(
+				reindex.elasticReindex("old-index", {
+					mappings: testMappings,
+					suffix: "v2",
+					keepOldIndex: true,
+				}),
+			).rejects.toThrow("Backup name old-index_old_v2 is already in use");
+
+			expect(elasticState.indices.exists).toHaveBeenCalledWith({
+				index: "old-index_old_v2",
+			});
+			expect(elasticState.indices.create).not.toHaveBeenCalled();
+			expect(elasticState.indices.addBlock).not.toHaveBeenCalled();
+			expect(elasticState.indices.delete).not.toHaveBeenCalled();
+		},
+	);
+
+	it("should not check the backup name when keepOldIndex=false", async () => {
+		await reindex.elasticReindex("old-index", {
+			mappings: testMappings,
+			suffix: "v2",
+		});
+
+		expect(elasticState.indices.exists).not.toHaveBeenCalled();
+	});
+
 	describe("when the public name is an alias (later migrations)", () => {
 		beforeEach(() => {
 			elasticState.indices.resolveIndex.mockResolvedValue({
@@ -363,7 +403,13 @@ describe("elasticReindex", () => {
 			expect(elasticState.indices.updateAliases).toHaveBeenCalledWith(
 				{
 					actions: [
-						{ remove: { index: "old-index_v2", alias: "old-index" } },
+						{
+							remove: {
+								index: "old-index_v2",
+								alias: "old-index",
+								must_exist: true,
+							},
+						},
 						{ add: { index: "old-index_v2", alias: "old-index_old_v3" } },
 						{ add: { index: "old-index_v3", alias: "old-index" } },
 					],
@@ -371,6 +417,27 @@ describe("elasticReindex", () => {
 				{ maxRetries: 0 },
 			);
 			expect(elasticState.indices.delete).not.toHaveBeenCalled();
+		});
+
+		it("should roll back when an overlapping migration already moved the alias", async () => {
+			// must_exist makes Elasticsearch reject the whole swap with 404
+			// instead of applying the adds and leaving the alias on two indices.
+			elasticState.indices.updateAliases.mockRejectedValue(
+				responseError(404, "aliases_not_found_exception"),
+			);
+
+			await expect(
+				reindex.elasticReindex("old-index", {
+					mappings: testMappings,
+					suffix: "v3",
+					keepOldIndex: true,
+				}),
+			).rejects.toThrow("aliases_not_found_exception");
+
+			expect(elasticState.indices.delete).toHaveBeenCalledWith({
+				index: "old-index_v3",
+			});
+			expect(warn).not.toHaveBeenCalled();
 		});
 
 		it("should remove the physical index, not the alias, when keepOldIndex=false", async () => {

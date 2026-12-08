@@ -1,5 +1,10 @@
 import type { estypes } from "@elastic/elasticsearch";
-import { elastic, elasticCreateIndex, elasticDeleteIndex } from "./elastic";
+import {
+	elastic,
+	elasticCreateIndex,
+	elasticDeleteIndex,
+	elasticIndexExists,
+} from "./elastic";
 import type { ElasticReindexOptions } from "./elastic.types";
 
 /** Reads the HTTP status from a client `ResponseError`, if Elasticsearch responded. */
@@ -93,6 +98,8 @@ async function isWriteBlocked(index: string): Promise<boolean> {
  * - Alias source: the previous physical index is kept as is, and the alias
  *   `${oldIndex}_old_${suffix}` is added to it in the same atomic swap.
  * Without keepOldIndex the previous physical index is deleted by the swap.
+ * An occupied backup name is refused before anything is created, and a swap
+ * whose source alias was already moved (overlapping migrations) is rejected.
  *
  * Failure cleanup:
  * Only resources this call created or changed are rolled back:
@@ -144,6 +151,13 @@ export async function elasticReindex(
 		const sourceIndex = source.physicalIndex;
 		if (source.isAlias) {
 			console.info(`${oldIndex} is an alias for ${sourceIndex}`);
+		}
+		// An existing backup alias would silently gain a second index, and an
+		// existing index would make the clone fail late. Refuse up front.
+		if (keepOldIndex && (await elasticIndexExists(backupName))) {
+			throw new Error(
+				`Backup name ${backupName} is already in use; choose another suffix`,
+			);
 		}
 
 		// Step 2: Create new index with new mappings
@@ -228,7 +242,12 @@ export async function elasticReindex(
 		const actions: estypes.IndicesUpdateAliasesAction[] =
 			keepOldIndex && source.isAlias
 				? [
-						{ remove: { index: sourceIndex, alias: oldIndex } },
+						// must_exist: without it, a stale remove (another migration
+						// already moved the alias) is skipped while the adds still
+						// apply, leaving the public alias on two indices.
+						{
+							remove: { index: sourceIndex, alias: oldIndex, must_exist: true },
+						},
 						{ add: { index: sourceIndex, alias: backupName } },
 						{ add: { index: newIndex, alias: oldIndex } },
 					]
