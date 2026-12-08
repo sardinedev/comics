@@ -96,6 +96,8 @@ export async function saveReadingProgress(
 		updatedAt: now.toISOString(),
 		syncStatus: "pending",
 	};
+	// Any newer save, local or online, supersedes an in-flight online one.
+	onlineSaves.get(progress.issueId)?.abort(SUPERSEDED);
 	try {
 		await offlineProgress.put(progress);
 	} catch (localError) {
@@ -117,7 +119,6 @@ async function saveProgressOnline(
 		"[offline] Could not store reading progress locally",
 		localError,
 	);
-	onlineSaves.get(progress.issueId)?.abort(SUPERSEDED);
 	const controller = new AbortController();
 	onlineSaves.set(progress.issueId, controller);
 	const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);

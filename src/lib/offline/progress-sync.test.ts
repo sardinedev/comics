@@ -203,6 +203,36 @@ describe("saveReadingProgress when local storage fails", () => {
 		expect(records.get(other.issueId)).toEqual(other);
 	});
 
+	test("cancels an online save when a newer save is stored locally", async () => {
+		const { ProgressSaveError, saveReadingProgress } = await loadSync();
+		const { offlineProgress } = await import("./database");
+		vi.spyOn(offlineProgress, "put").mockRejectedValueOnce(localError);
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		let onlineSignal: AbortSignal | undefined;
+		fetchMock.mockImplementationOnce(
+			(_url, init) =>
+				new Promise((_resolve, reject) => {
+					onlineSignal = init?.signal ?? undefined;
+					onlineSignal?.addEventListener("abort", () =>
+						reject(onlineSignal?.reason),
+					);
+				}),
+		);
+		fetchMock.mockResolvedValue(savedResponse(9, "2026-08-16T12:35:00.000Z"));
+
+		const online = saveReadingProgress(input, now);
+		await settle();
+		const queued = await saveReadingProgress(
+			{ ...input, currentPage: 9 },
+			new Date("2026-08-16T12:35:00.000Z"),
+		);
+
+		expect(queued.status).toBe("queued");
+		await expect(online).rejects.toBeInstanceOf(ProgressSaveError);
+		await expect(online).rejects.toMatchObject({ reason: "superseded" });
+		expect(onlineSignal?.aborted).toBe(true);
+	});
+
 	test("gives up on a stalled online save after the request timeout", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		const { saveReadingProgress } = await loadWithFailingStorage();
