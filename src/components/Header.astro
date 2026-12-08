@@ -36,23 +36,25 @@ const navItemClass =
 			</button>
 			<ul id="primary-menu" popover="auto" class="primary-menu">
 				{PRIMARY_NAV.map(({ href, label }) => (
-	<li>
-		<a
-			href={href}
-			aria-current={isActiveRoute(pathname, href) ? "page" : undefined}
-			class:list={[
-				"flex min-h-12 items-center px-3 aria-[current=page]:text-amber-500 sm:min-h-0 sm:px-0 sm:py-3",
-				navItemClass,
-			]}
-		>
-			{label}
-		</a>
-	</li>
-))}
+					<li>
+						<a
+							href={href}
+							aria-current={isActiveRoute(pathname, href) ? "page" : undefined}
+							class:list={[
+								"flex min-h-12 items-center px-3 aria-[current=page]:text-amber-500 sm:min-h-0 sm:px-0 sm:py-3",
+								navItemClass,
+							]}
+						>
+							{label}
+						</a>
+					</li>
+				))}
 			</ul>
 		</nav>
 
-		<div class="ml-auto flex items-center gap-1 sm:ml-0 sm:gap-2">
+		<div
+			class="ml-auto flex flex-wrap items-center justify-end gap-1 sm:ml-0 sm:flex-nowrap sm:gap-2"
+		>
 			<SyncStatus client:only="preact" />
 			<button
 				type="button"
