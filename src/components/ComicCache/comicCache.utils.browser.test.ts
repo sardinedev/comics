@@ -532,6 +532,39 @@ describe("comic cache utilities", () => {
 			}
 		});
 
+		test.each(["Cache Storage cannot open", "a cache read fails"])(
+			"honours a readable pending deletion when %s",
+			async (failure) => {
+				const issueId = trackIssueId(`inspect-intent-${crypto.randomUUID()}`);
+				await seedCompleteBundle(issueId);
+				const record = await offlineComics.get(issueId);
+				assertDefined(record, "expected an offline-comics projection record");
+				await offlineComics.put({ ...record, deletionPending: true });
+				const cache = await caches.open(COMIC_CACHE_NAME);
+				const spy =
+					failure === "a cache read fails"
+						? vi
+								.spyOn(Object.getPrototypeOf(cache) as Cache, "match")
+								.mockRejectedValue(new Error("cache read failed"))
+						: vi
+								.spyOn(caches, "open")
+								.mockRejectedValueOnce(new Error("cache denied"));
+				const onSaveError = vi.fn();
+				try {
+					await expect(
+						downloadIssueToCache(issueId, () => {}, metadataFor(issueId), {
+							onSaveError,
+						}),
+					).rejects.toThrow("Comic deletion is pending");
+				} finally {
+					spy.mockRestore();
+				}
+				expect(onSaveError).not.toHaveBeenCalled();
+				expect(fetchSpy).toHaveBeenCalledOnce();
+				await deleteCachedIssue(issueId);
+			},
+		);
+
 		test("still refuses to recreate a bundle known to be pending deletion", async () => {
 			const issueId = trackIssueId(`inspect-pending-${crypto.randomUUID()}`);
 			await seedCompleteBundle(issueId);

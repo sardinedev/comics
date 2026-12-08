@@ -244,11 +244,15 @@ export async function openComicCache(): Promise<Cache | null> {
 }
 
 /** Reads every stored part of one bundle; rejects when storage cannot be read. */
-async function readBundleParts(issueId: string, cache: Cache) {
+async function readBundleParts(
+	issueId: string,
+	cache: Cache,
+	recordRead = offlineComics.get(issueId),
+) {
 	const [archive, metadata, record] = await Promise.all([
 		cache.match(getComicDownloadUrl(issueId)),
 		readCachedComicMetadata(issueId, cache),
-		offlineComics.get(issueId),
+		recordRead,
 	]);
 	return { archive, metadata, record };
 }
@@ -573,16 +577,28 @@ type BundleInspection =
 	| { status: "cached"; archive: Response; metadata: CachedComicMetadata };
 
 async function inspectBundle(issueId: string): Promise<BundleInspection> {
+	if (typeof caches === "undefined") return { status: "unsupported" };
+	// Read deletion intent alongside the cache, so a readable pending deletion
+	// is honoured even when Cache Storage fails.
+	const recordRead = offlineComics.get(issueId);
+	recordRead.catch(() => undefined);
 	try {
 		const cache = await openComicCacheStrict();
 		if (!cache) return { status: "unsupported" };
-		const { archive, metadata, record } = await readBundleParts(issueId, cache);
+		const { archive, metadata, record } = await readBundleParts(
+			issueId,
+			cache,
+			recordRead,
+		);
 		if (record?.deletionPending) return { status: "deletion-pending" };
 		if (archive && metadata) {
 			return { status: "cached", archive, metadata };
 		}
 		return { status: "missing", cache };
 	} catch (error) {
+		if ((await recordRead.catch(() => undefined))?.deletionPending) {
+			return { status: "deletion-pending" };
+		}
 		return {
 			status: "failed",
 			error: new OfflineStorageUnavailableError(error),
