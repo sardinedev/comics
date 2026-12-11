@@ -87,11 +87,14 @@ describe("saveReadingProgress", () => {
 		);
 
 		expect(saved).toEqual({
-			issueId: "issue/1",
-			currentPage: 8,
-			totalPages: 20,
-			updatedAt: "2026-08-16T12:34:56.000Z",
-			syncStatus: "pending",
+			status: "queued",
+			progress: {
+				issueId: "issue/1",
+				currentPage: 8,
+				totalPages: 20,
+				updatedAt: "2026-08-16T12:34:56.000Z",
+				syncStatus: "pending",
+			},
 		});
 		await settle();
 		expect(fetchMock).toHaveBeenCalledWith(
@@ -120,6 +123,190 @@ describe("saveReadingProgress", () => {
 		await expect(saveReadingProgress(input)).rejects.toThrow(message);
 		expect(records.size).toBe(0);
 	});
+});
+
+describe("saveReadingProgress when local storage fails", () => {
+	const input = { issueId: "issue/1", currentPage: 8, totalPages: 20 };
+	const now = new Date("2026-08-16T12:34:56.000Z");
+	const localError = new DOMException("denied", "SecurityError");
+
+	/** Loads the sync module with every local progress write failing. */
+	async function loadWithFailingStorage() {
+		const sync = await loadSync();
+		const { offlineProgress } = await import("./database");
+		vi.spyOn(offlineProgress, "put").mockRejectedValue(localError);
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		return sync;
+	}
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	test("saves straight to the server once, without queueing", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const { saveReadingProgress } = await loadWithFailingStorage();
+		fetchMock.mockResolvedValue(savedResponse(8, now.toISOString()));
+
+		await expect(saveReadingProgress(input, now)).resolves.toEqual({
+			status: "saved-online",
+			progress: {
+				...input,
+				updatedAt: now.toISOString(),
+				syncStatus: "synced",
+			},
+		});
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+			"/api/comic/issue%2F1/progress",
+			expect.objectContaining({
+				method: "PATCH",
+				body: JSON.stringify({
+					current_page: 8,
+					total_pages: 20,
+					updated_at: now.toISOString(),
+				}),
+			}),
+		);
+		expect(records.size).toBe(0);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	test("reports the server's newer progress from another device", async () => {
+		const { saveReadingProgress } = await loadWithFailingStorage();
+		fetchMock.mockResolvedValue(
+			Response.json({
+				ok: true,
+				applied: false,
+				stale: true,
+				current_page: 19,
+				updated_at: "2026-08-16T13:00:00.000Z",
+			}),
+		);
+
+		const result = await saveReadingProgress(input, now);
+
+		expect(result).toMatchObject({
+			status: "saved-online",
+			progress: { currentPage: 19, updatedAt: "2026-08-16T13:00:00.000Z" },
+		});
+	});
+
+	test("leaves existing pending records alone", async () => {
+		const { saveReadingProgress } = await loadWithFailingStorage();
+		const other = { ...pending, issueId: "issue-2" };
+		records.set(other.issueId, other);
+		fetchMock.mockResolvedValue(savedResponse(8, now.toISOString()));
+
+		await saveReadingProgress(input, now);
+
+		expect(fetchMock).toHaveBeenCalledOnce();
+		expect(records.get(other.issueId)).toEqual(other);
+	});
+
+	test("cancels an online save when a newer save is stored locally", async () => {
+		const { ProgressSaveError, saveReadingProgress } = await loadSync();
+		const { offlineProgress } = await import("./database");
+		vi.spyOn(offlineProgress, "put").mockRejectedValueOnce(localError);
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		let onlineSignal: AbortSignal | undefined;
+		fetchMock.mockImplementationOnce(
+			(_url, init) =>
+				new Promise((_resolve, reject) => {
+					onlineSignal = init?.signal ?? undefined;
+					onlineSignal?.addEventListener("abort", () =>
+						reject(onlineSignal?.reason),
+					);
+				}),
+		);
+		fetchMock.mockResolvedValue(savedResponse(9, "2026-08-16T12:35:00.000Z"));
+
+		const online = saveReadingProgress(input, now);
+		await settle();
+		const queued = await saveReadingProgress(
+			{ ...input, currentPage: 9 },
+			new Date("2026-08-16T12:35:00.000Z"),
+		);
+
+		expect(queued.status).toBe("queued");
+		await expect(online).rejects.toBeInstanceOf(ProgressSaveError);
+		await expect(online).rejects.toMatchObject({ reason: "superseded" });
+		expect(onlineSignal?.aborted).toBe(true);
+	});
+
+	test("gives up on a stalled online save after the request timeout", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const { saveReadingProgress } = await loadWithFailingStorage();
+		fetchMock.mockImplementation(
+			(_url, init) =>
+				new Promise((_resolve, reject) => {
+					init?.signal?.addEventListener("abort", () =>
+						reject(init.signal?.reason),
+					);
+				}),
+		);
+
+		const save = saveReadingProgress(input, now);
+		const settled = expect(save).rejects.toMatchObject({ reason: "offline" });
+		await vi.advanceTimersByTimeAsync(15_000);
+
+		await settled;
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	test("cancels an older online save when a newer one starts", async () => {
+		const { ProgressSaveError, saveReadingProgress } =
+			await loadWithFailingStorage();
+		fetchMock.mockImplementationOnce(
+			(_url, init) =>
+				new Promise((_resolve, reject) => {
+					init?.signal?.addEventListener("abort", () =>
+						reject(init.signal?.reason),
+					);
+				}),
+		);
+		fetchMock.mockResolvedValueOnce(
+			savedResponse(9, "2026-08-16T12:35:00.000Z"),
+		);
+
+		const older = saveReadingProgress(input, now);
+		await settle();
+		const newer = saveReadingProgress(
+			{ ...input, currentPage: 9 },
+			new Date("2026-08-16T12:35:00.000Z"),
+		);
+
+		await expect(older).rejects.toBeInstanceOf(ProgressSaveError);
+		await expect(older).rejects.toMatchObject({ reason: "superseded" });
+		await expect(newer).resolves.toMatchObject({
+			status: "saved-online",
+			progress: { currentPage: 9 },
+		});
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	test.each([
+		["offline", () => Promise.reject(new TypeError("Failed to fetch"))],
+		["retry", async () => new Response(null, { status: 503 })],
+		["retry", async () => Response.json({ ok: true })],
+		["rejected", async () => new Response(null, { status: 422 })],
+		["auth-required", async () => expiredSessionResponse()],
+	] as const)(
+		"rejects with reason %s when the server request fails too",
+		async (reason, respond) => {
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+			const { ProgressSaveError, saveReadingProgress } =
+				await loadWithFailingStorage();
+			fetchMock.mockImplementation(respond);
+
+			const save = saveReadingProgress(input, now);
+
+			await expect(save).rejects.toBeInstanceOf(ProgressSaveError);
+			await expect(save).rejects.toMatchObject({ reason, cause: localError });
+			expect(fetchMock).toHaveBeenCalledOnce();
+			expect(records.size).toBe(0);
+			expect(vi.getTimerCount()).toBe(0);
+		},
+	);
 });
 
 describe("syncPendingProgress", () => {

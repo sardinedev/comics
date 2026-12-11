@@ -13,7 +13,49 @@ export type SaveReadingProgressInput = {
 	totalPages: number;
 };
 
-type PushOutcome = "settled" | "retry" | "offline" | "auth-required";
+/** Why a single progress request did not store progress on the server. */
+export type ProgressSendFailure =
+	| "retry"
+	| "offline"
+	| "auth-required"
+	| "rejected";
+
+type PushOutcome = "settled" | Exclude<ProgressSendFailure, "rejected">;
+
+type SendOutcome =
+	| { kind: "saved"; currentPage: number; updatedAt: string }
+	| { kind: Exclude<ProgressSendFailure, "rejected"> }
+	| { kind: "rejected"; status: number };
+
+/**
+ * How a progress save was kept. `queued` is stored on this device and synced
+ * in the background. `saved-online` means this device could not store it,
+ * so a single request saved it straight to the server instead; `progress` is
+ * what the server stored, which may be a newer save from another device.
+ */
+export type SaveReadingProgressResult = {
+	status: "queued" | "saved-online";
+	progress: OfflineProgressRecord;
+};
+
+/**
+ * Progress was neither stored on this device (`cause` holds that failure)
+ * nor saved to the server (`reason`). `superseded` means a newer save for the
+ * same issue cancelled this one.
+ */
+export class ProgressSaveError extends Error {
+	readonly reason: ProgressSendFailure | "superseded";
+
+	constructor(localError: unknown, reason: ProgressSendFailure | "superseded") {
+		super("Reading progress could not be saved.", { cause: localError });
+		this.name = "ProgressSaveError";
+		this.reason = reason;
+	}
+}
+
+/** In-flight online fallback saves; a newer save cancels the older one. */
+const onlineSaves = new Map<string, AbortController>();
+const SUPERSEDED = "superseded";
 
 let activeSync: Promise<void> | undefined;
 let syncAgain = false;
@@ -36,11 +78,16 @@ function validateProgress(input: SaveReadingProgressInput): void {
 /**
  * Saves progress locally as pending, then syncs it straight away. The newest
  * local save always wins locally; the server settles conflicts between devices.
+ *
+ * When local storage fails, the save falls back to one direct server request
+ * (bounded by the request timeout, never queued or retried; a newer save for
+ * the same issue cancels it). It rejects with {@link ProgressSaveError} when
+ * that request fails too.
  */
 export async function saveReadingProgress(
 	input: SaveReadingProgressInput,
 	now = new Date(),
-): Promise<OfflineProgressRecord> {
+): Promise<SaveReadingProgressResult> {
 	validateProgress(input);
 	const progress: OfflineProgressRecord = {
 		issueId: input.issueId,
@@ -49,12 +96,57 @@ export async function saveReadingProgress(
 		updatedAt: now.toISOString(),
 		syncStatus: "pending",
 	};
-	await offlineProgress.put(progress);
+	// Any newer save, local or online, supersedes an in-flight online one.
+	onlineSaves.get(progress.issueId)?.abort(SUPERSEDED);
+	try {
+		await offlineProgress.put(progress);
+	} catch (localError) {
+		return saveProgressOnline(progress, localError);
+	}
 	// While the server is failing, leave the save to the scheduled retry
 	// instead of pushing every pending record on each page turn.
 	if (retryTimer === undefined) void syncPendingProgress();
 	else void refreshProgressCounts().catch(() => undefined);
-	return progress;
+	return { status: "queued", progress };
+}
+
+/** Sends progress that could not be stored locally straight to the server. */
+async function saveProgressOnline(
+	progress: OfflineProgressRecord,
+	localError: unknown,
+): Promise<SaveReadingProgressResult> {
+	console.warn(
+		"[offline] Could not store reading progress locally",
+		localError,
+	);
+	const controller = new AbortController();
+	onlineSaves.set(progress.issueId, controller);
+	const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+	let outcome: SendOutcome;
+	try {
+		outcome = await sendProgress(progress, controller.signal);
+	} finally {
+		clearTimeout(timeout);
+		if (onlineSaves.get(progress.issueId) === controller) {
+			onlineSaves.delete(progress.issueId);
+		}
+	}
+	if (outcome.kind !== "saved") {
+		const superseded = controller.signal.reason === SUPERSEDED;
+		throw new ProgressSaveError(
+			localError,
+			superseded ? "superseded" : outcome.kind,
+		);
+	}
+	return {
+		status: "saved-online",
+		progress: {
+			...progress,
+			currentPage: outcome.currentPage,
+			updatedAt: outcome.updatedAt,
+			syncStatus: "synced",
+		},
+	};
 }
 
 /**
@@ -97,9 +189,12 @@ function isSameSave(record: OfflineProgressRecord) {
 		current.currentPage === record.currentPage;
 }
 
-async function pushProgress(
+/** Sends one progress request; the server applies its own conflict rules. */
+async function sendProgress(
 	record: OfflineProgressRecord,
-): Promise<PushOutcome> {
+	// A stalled request would otherwise hold the sync lock for every tab.
+	signal: AbortSignal = AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+): Promise<SendOutcome> {
 	let response: Response;
 	try {
 		response = await fetch(
@@ -114,40 +209,52 @@ async function pushProgress(
 				}),
 				// Lets the request finish when the reader navigates away mid-sync.
 				keepalive: true,
-				// A stalled request would otherwise hold the sync lock for every tab.
-				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+				signal,
 			},
 		);
 	} catch {
-		return "offline";
+		return { kind: "offline" };
 	}
 
-	if (flagIfSessionExpired(response)) return "auth-required";
+	if (flagIfSessionExpired(response)) return { kind: "auth-required" };
 
 	if (response.ok) {
 		// The server answers with what it stored: our write, or a newer one
-		// from another device. Either way that becomes the synced local value.
+		// from another device.
 		const saved = parseSavedProgress(await response.json().catch(() => null));
-		if (!saved) return "retry";
+		return saved ? { kind: "saved", ...saved } : { kind: "retry" };
+	}
+
+	if (isPermanentFailureStatus(response.status)) {
+		return { kind: "rejected", status: response.status };
+	}
+	return { kind: "retry" };
+}
+
+async function pushProgress(
+	record: OfflineProgressRecord,
+): Promise<PushOutcome> {
+	const outcome = await sendProgress(record);
+	if (outcome.kind === "saved") {
+		// Whatever the server stored becomes the synced local value.
 		await offlineProgress.updateIfCurrent(record.issueId, isSameSave(record), {
 			issueId: record.issueId,
-			currentPage: saved.currentPage,
+			currentPage: outcome.currentPage,
 			totalPages: record.totalPages,
-			updatedAt: saved.updatedAt,
+			updatedAt: outcome.updatedAt,
 			syncStatus: "synced",
 		});
 		return "settled";
 	}
-
-	if (isPermanentFailureStatus(response.status)) {
+	if (outcome.kind === "rejected") {
 		await offlineProgress.updateIfCurrent(record.issueId, isSameSave(record), {
 			...record,
 			syncStatus: "failed",
-			lastError: `HTTP ${response.status}`,
+			lastError: `HTTP ${outcome.status}`,
 		});
 		return "settled";
 	}
-	return "retry";
+	return outcome.kind;
 }
 
 function scheduleRetry(): void {
