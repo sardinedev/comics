@@ -6,11 +6,11 @@ import { render } from "vitest-browser-preact";
 vi.mock("./comicCache.utils", () => ({
 	isIssueCached: vi.fn(),
 	downloadIssueToCache: vi.fn(),
+	OfflineStorageUnavailableError: class extends Error {},
 }));
 
-const { isIssueCached, downloadIssueToCache } = await import(
-	"./comicCache.utils"
-);
+const { isIssueCached, downloadIssueToCache, OfflineStorageUnavailableError } =
+	await import("./comicCache.utils");
 const { BulkDownload } = await import("./BulkDownload");
 
 const mockedIsIssueCached = vi.mocked(isIssueCached);
@@ -200,6 +200,67 @@ describe("BulkDownload", () => {
 			.element(page.getByRole("button", { name: "Retry 3 issues" }))
 			.toBeInTheDocument();
 		expect(mockedDownloadIssueToCache).toHaveBeenCalledOnce();
+	});
+
+	test("stops when offline storage becomes unreadable mid-run", async () => {
+		const issues = [
+			...ISSUES,
+			{ issueId: "i3", seriesName: "Saga", issueNumber: 3 },
+		];
+		mockedIsIssueCached.mockResolvedValue(false);
+		mockedDownloadIssueToCache.mockRejectedValue(
+			new OfflineStorageUnavailableError(new Error("denied")),
+		);
+
+		render(<BulkDownload issues={issues} downloadedIssues={issues} />);
+
+		await openOptions();
+		await page
+			.getByRole("button", { name: /Bulk download unread issues/i })
+			.click();
+
+		await expect
+			.element(page.getByRole("alert"))
+			.toHaveTextContent(/Couldn’t read the offline cache/);
+		await expect
+			.element(page.getByRole("button", { name: "Retry 3 issues" }))
+			.toBeInTheDocument();
+		expect(mockedDownloadIssueToCache).toHaveBeenCalledOnce();
+	});
+
+	test("offers a retry when the cache check fails", async () => {
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+		mockedIsIssueCached.mockRejectedValueOnce(
+			new DOMException("denied", "SecurityError"),
+		);
+		mockedIsIssueCached.mockImplementation(async (issueId) => issueId === "i1");
+
+		render(<BulkDownload issues={ISSUES} downloadedIssues={ISSUES} />);
+
+		await openOptions();
+
+		await expect
+			.element(page.getByRole("alert"))
+			.toHaveTextContent(/Couldn’t read the offline cache/);
+		await expect
+			.element(page.getByRole("group", { name: "Cache status unknown" }))
+			.toBeInTheDocument();
+		const retry = page.getByRole("button", { name: /Retry cache check/i });
+		await expect.element(retry).toBeEnabled();
+
+		await retry.click();
+
+		await expect
+			.element(page.getByRole("group", { name: "1 of 2 downloaded" }))
+			.toBeInTheDocument();
+		await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+		await expect
+			.element(
+				page.getByRole("button", { name: /Bulk download unread issues/i }),
+			)
+			.toBeEnabled();
+		expect(mockedDownloadIssueToCache).not.toHaveBeenCalled();
+		warnSpy.mockRestore();
 	});
 
 	test("shows total downloaded count when no unread issues are eligible", async () => {

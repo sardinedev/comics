@@ -40,6 +40,7 @@ import {
 	getComicDownloadUrl,
 	getComicMetadataUrl,
 	isIssueCached,
+	OfflineStorageUnavailableError,
 	openComicCache,
 	parseIssueIdFromDownloadUrl,
 	readCachedComicMetadata,
@@ -396,6 +397,191 @@ describe("comic cache utilities", () => {
 		expect(
 			await coverCache.match(getCachedComicCoverUrl(issueId)),
 		).toBeUndefined();
+	});
+
+	describe("when offline storage cannot be inspected", () => {
+		test("reads online and reports the failure when IndexedDB is denied", async () => {
+			const issueId = trackIssueId(`inspect-idb-${crypto.randomUUID()}`);
+			const failure = new DOMException("denied", "SecurityError");
+			const getSpy = vi
+				.spyOn(offlineComics, "get")
+				.mockRejectedValueOnce(failure);
+			const bytes = new Uint8Array([5, 6, 7]);
+			fetchSpy.mockResolvedValueOnce(new Response(bytes));
+			const onSaveError = vi.fn();
+			try {
+				await expect(
+					downloadIssueToCache(issueId, () => {}, metadataFor(issueId), {
+						onSaveError,
+					}),
+				).resolves.toEqual(bytes);
+				expect(onSaveError).toHaveBeenCalledExactlyOnceWith(
+					expect.objectContaining({
+						name: "OfflineStorageUnavailableError",
+						cause: failure,
+					}),
+				);
+			} finally {
+				getSpy.mockRestore();
+			}
+			expect(await offlineComics.get(issueId)).toBeUndefined();
+			const cache = await caches.open(COMIC_CACHE_NAME);
+			expect(await cache.match(getComicDownloadUrl(issueId))).toBeUndefined();
+			expect(await cache.match(getComicMetadataUrl(issueId))).toBeUndefined();
+		});
+
+		test("reads online and reports the failure when Cache Storage cannot open", async () => {
+			const issueId = trackIssueId(`inspect-cache-${crypto.randomUUID()}`);
+			const failure = new Error("cache denied");
+			const openSpy = vi.spyOn(caches, "open").mockRejectedValueOnce(failure);
+			const bytes = new Uint8Array([1, 1, 2]);
+			fetchSpy.mockResolvedValueOnce(new Response(bytes));
+			const onSaveError = vi.fn();
+			try {
+				await expect(
+					downloadIssueToCache(issueId, () => {}, metadataFor(issueId), {
+						onSaveError,
+					}),
+				).resolves.toEqual(bytes);
+				expect(onSaveError).toHaveBeenCalledExactlyOnceWith(
+					expect.objectContaining({
+						name: "OfflineStorageUnavailableError",
+						cause: failure,
+					}),
+				);
+			} finally {
+				openSpy.mockRestore();
+			}
+			expect(await isIssueCached(issueId)).toBe(false);
+		});
+
+		test("reports nothing when the online download also fails", async () => {
+			const issueId = trackIssueId(`inspect-offline-${crypto.randomUUID()}`);
+			const getSpy = vi
+				.spyOn(offlineComics, "get")
+				.mockRejectedValueOnce(new Error("IndexedDB unavailable"));
+			fetchSpy.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+			const onSaveError = vi.fn();
+			try {
+				await expect(
+					downloadIssueToCache(issueId, () => {}, metadataFor(issueId), {
+						onSaveError,
+					}),
+				).rejects.toThrow("Failed to fetch");
+				expect(onSaveError).not.toHaveBeenCalled();
+			} finally {
+				getSpy.mockRestore();
+			}
+		});
+
+		test("rejects the cached check instead of reporting a missing bundle", async () => {
+			const issueId = trackIssueId(`inspect-check-${crypto.randomUUID()}`);
+			await seedCompleteBundle(issueId);
+			const failure = new Error("cache denied");
+			const openSpy = vi.spyOn(caches, "open").mockRejectedValueOnce(failure);
+			try {
+				await expect(isIssueCached(issueId)).rejects.toBe(failure);
+			} finally {
+				openSpy.mockRestore();
+			}
+			expect(await isIssueCached(issueId)).toBe(true);
+		});
+
+		test("rejects without downloading when no save handler is given", async () => {
+			const issueId = trackIssueId(`inspect-strict-${crypto.randomUUID()}`);
+			const failure = new Error("IndexedDB unavailable");
+			const getSpy = vi
+				.spyOn(offlineComics, "get")
+				.mockRejectedValueOnce(failure);
+			try {
+				const download = downloadIssueToCache(
+					issueId,
+					() => {},
+					metadataFor(issueId),
+				);
+				await expect(download).rejects.toBeInstanceOf(
+					OfflineStorageUnavailableError,
+				);
+				await expect(download).rejects.toMatchObject({ cause: failure });
+				expect(fetchSpy).not.toHaveBeenCalled();
+			} finally {
+				getSpy.mockRestore();
+			}
+		});
+
+		test("serves a cached archive when its record cannot be repaired", async () => {
+			const issueId = trackIssueId(`inspect-repair-${crypto.randomUUID()}`);
+			const bytes = new Uint8Array([3, 1, 4]);
+			await seedCompleteBundle(issueId, bytes);
+			await offlineComics.delete(issueId);
+			const failure = new Error("projection write failed");
+			const putSpy = vi
+				.spyOn(offlineComics, "put")
+				.mockRejectedValueOnce(failure);
+			const onSaveError = vi.fn();
+			try {
+				await expect(
+					downloadIssueToCache(issueId, () => {}, metadataFor(issueId), {
+						onSaveError,
+					}),
+				).resolves.toEqual(bytes);
+				expect(onSaveError).toHaveBeenCalledExactlyOnceWith(failure);
+				expect(fetchSpy).toHaveBeenCalledOnce();
+			} finally {
+				putSpy.mockRestore();
+			}
+		});
+
+		test.each(["Cache Storage cannot open", "a cache read fails"])(
+			"honours a readable pending deletion when %s",
+			async (failure) => {
+				const issueId = trackIssueId(`inspect-intent-${crypto.randomUUID()}`);
+				await seedCompleteBundle(issueId);
+				const record = await offlineComics.get(issueId);
+				assertDefined(record, "expected an offline-comics projection record");
+				await offlineComics.put({ ...record, deletionPending: true });
+				const cache = await caches.open(COMIC_CACHE_NAME);
+				const spy =
+					failure === "a cache read fails"
+						? vi
+								.spyOn(Object.getPrototypeOf(cache) as Cache, "match")
+								.mockRejectedValue(new Error("cache read failed"))
+						: vi
+								.spyOn(caches, "open")
+								.mockRejectedValueOnce(new Error("cache denied"));
+				const onSaveError = vi.fn();
+				try {
+					await expect(
+						downloadIssueToCache(issueId, () => {}, metadataFor(issueId), {
+							onSaveError,
+						}),
+					).rejects.toThrow("Comic deletion is pending");
+				} finally {
+					spy.mockRestore();
+				}
+				expect(onSaveError).not.toHaveBeenCalled();
+				expect(fetchSpy).toHaveBeenCalledOnce();
+				await deleteCachedIssue(issueId);
+			},
+		);
+
+		test("still refuses to recreate a bundle known to be pending deletion", async () => {
+			const issueId = trackIssueId(`inspect-pending-${crypto.randomUUID()}`);
+			await seedCompleteBundle(issueId);
+			const record = await offlineComics.get(issueId);
+			assertDefined(record, "expected an offline-comics projection record");
+			await offlineComics.put({ ...record, deletionPending: true });
+			const onSaveError = vi.fn();
+
+			await expect(
+				downloadIssueToCache(issueId, () => {}, metadataFor(issueId), {
+					onSaveError,
+				}),
+			).rejects.toThrow("Comic deletion is pending");
+			expect(onSaveError).not.toHaveBeenCalled();
+			expect(fetchSpy).toHaveBeenCalledOnce();
+			await deleteCachedIssue(issueId);
+		});
 	});
 
 	test("asks for sign-in and saves nothing when the session expired", async () => {

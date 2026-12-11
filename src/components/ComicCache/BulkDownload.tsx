@@ -14,6 +14,7 @@ import {
 	type ComicCacheMetadataInput,
 	downloadIssueToCache,
 	isIssueCached,
+	OfflineStorageUnavailableError,
 } from "./comicCache.utils";
 
 /**
@@ -31,7 +32,7 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 		[],
 	);
 	const [stopReason, setStopReason] = useState<
-		"storage-full" | "session-expired" | null
+		"storage-full" | "storage-unavailable" | "session-expired" | null
 	>(null);
 	const [phase, setPhase] = useState<DownloadPhase>("checking");
 	const [activeIssue, setActiveIssue] =
@@ -39,32 +40,41 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 	const [activeProgress, setActiveProgress] = useState(0);
 	const [completedThisRun, setCompletedThisRun] = useState(0);
 	const [totalThisRun, setTotalThisRun] = useState(0);
+	/** Bumped to re-run a failed cache check. */
+	const [checkAttempt, setCheckAttempt] = useState(0);
 
 	useEffect(() => {
 		let cancelled = false;
+		setPhase("checking");
 
-		(async () => {
-			setPhase("checking");
-			const entries = await Promise.all(
-				downloadedIssues.map(async (issue) => ({
-					issueId: issue.issueId,
-					cached: await isIssueCached(issue.issueId),
-				})),
-			);
-
-			if (cancelled) return;
-			setCachedIds(
-				new Set(
-					entries.filter((entry) => entry.cached).map((entry) => entry.issueId),
-				),
-			);
-			setPhase("idle");
-		})();
+		Promise.all(
+			downloadedIssues.map(async (issue) => ({
+				issueId: issue.issueId,
+				cached: await isIssueCached(issue.issueId),
+			})),
+		).then(
+			(entries) => {
+				if (cancelled) return;
+				setCachedIds(
+					new Set(
+						entries
+							.filter((entry) => entry.cached)
+							.map((entry) => entry.issueId),
+					),
+				);
+				setPhase("idle");
+			},
+			(error: unknown) => {
+				if (cancelled) return;
+				console.warn("[offline] Could not check cached issues", error);
+				setPhase("check-failed");
+			},
+		);
 
 		return () => {
 			cancelled = true;
 		};
-	}, [downloadedIssues]);
+	}, [downloadedIssues, checkAttempt]);
 
 	useEffect(() => {
 		if (!isOpen) return;
@@ -103,6 +113,12 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 		cachedIds.has(issue.issueId),
 	).length;
 	const isBusy = phase === "checking" || phase === "downloading";
+	const checkFailed = phase === "check-failed";
+	// After a failed check, the action retries the check instead of downloading.
+	const canRunAction = checkFailed || (!isBusy && missingIssues.length > 0);
+	const runAction = checkFailed
+		? () => setCheckAttempt((attempt) => attempt + 1)
+		: () => void downloadIssues(missingIssues);
 	const runProgress =
 		totalThisRun > 0
 			? Math.round(((completedThisRun + activeProgress) / totalThisRun) * 100)
@@ -142,9 +158,11 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 				} catch (error) {
 					const reason = isQuotaExceededError(error)
 						? "storage-full"
-						: error instanceof SessionExpiredError
-							? "session-expired"
-							: null;
+						: error instanceof OfflineStorageUnavailableError
+							? "storage-unavailable"
+							: error instanceof SessionExpiredError
+								? "session-expired"
+								: null;
 					if (reason) {
 						// Every remaining download would fail the same way.
 						failures.push(...targetIssues.slice(index));
@@ -193,11 +211,17 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 							Cache
 						</span>
 						<fieldset
-							aria-label={`${cachedCount} of ${downloadedIssues.length} downloaded`}
+							aria-label={
+								checkFailed
+									? "Cache status unknown"
+									: `${cachedCount} of ${downloadedIssues.length} downloaded`
+							}
 							class="m-0 flex min-w-0 items-center gap-2 border-0 p-0 text-xs font-bold uppercase tracking-widest text-slate-500"
 						>
 							{phase === "checking" ? (
 								<span>Checking cache</span>
+							) : checkFailed ? (
+								<span>Cache status unknown</span>
 							) : (
 								<>
 									<span>Cached</span>
@@ -214,8 +238,8 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 						<button
 							type="button"
 							class="flex min-h-12 w-full items-center gap-3 px-3 py-3 text-left text-xs font-bold uppercase tracking-widest text-slate-300 transition-colors hover:bg-slate-800 hover:text-amber-500 disabled:cursor-not-allowed disabled:text-slate-600 disabled:hover:bg-transparent disabled:hover:text-slate-600"
-							disabled={isBusy || missingIssues.length === 0}
-							onClick={() => void downloadIssues(missingIssues)}
+							disabled={!canRunAction}
+							onClick={runAction}
 						>
 							<Icon name="sync" class="h-4 w-4 shrink-0" />
 							<span class="flex flex-col gap-1">
@@ -270,6 +294,16 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 						</div>
 					)}
 
+					{checkFailed && (
+						<p
+							role="alert"
+							class="border-t border-slate-800 p-4 text-xs font-semibold text-red-400"
+						>
+							Couldn’t read the offline cache. Retry the check, or keep reading
+							online.
+						</p>
+					)}
+
 					{failedIssues.length > 0 && phase !== "downloading" && (
 						<p
 							role="alert"
@@ -285,6 +319,11 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 										Cache page
 									</a>
 									, then retry.
+								</>
+							) : stopReason === "storage-unavailable" ? (
+								<>
+									Couldn’t read the offline cache, so nothing more was saved.
+									Retry, or keep reading online.
 								</>
 							) : stopReason === "session-expired" ? (
 								<>

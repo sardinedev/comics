@@ -246,6 +246,26 @@ describe("ComicReader", () => {
 				.toBeInTheDocument();
 		});
 
+		test("opens an online archive and explains when it can't be saved offline", async () => {
+			setupHappyPath(2);
+			mockedDownloadCbz.mockImplementation(
+				async (_id, onProgress, _metadata, options) => {
+					options?.onSaveError?.(new DOMException("denied", "SecurityError"));
+					onProgress(1);
+					return new Uint8Array();
+				},
+			);
+
+			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+
+			await expect
+				.element(page.getByRole("img", { name: "Page 1" }))
+				.toBeInTheDocument();
+			await expect
+				.element(page.getByRole("status"))
+				.toHaveTextContent("couldn’t be saved for offline reading");
+		});
+
 		test("clamps initialPage above the page count", async () => {
 			setupHappyPath(2);
 

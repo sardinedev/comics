@@ -40,6 +40,13 @@ export function getDownloadActionCopy(
 		};
 	}
 
+	if (phase === "check-failed") {
+		return {
+			label: "Retry cache check",
+			detail: "Couldn’t check which issues are cached",
+		};
+	}
+
 	if (phase === "downloading") {
 		return {
 			label: "Downloading unread issues",
