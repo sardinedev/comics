@@ -21,7 +21,7 @@ afterEach(() => {
 
 describe("AddToLibrary", () => {
 	test("adds the series", async () => {
-		render(<AddToLibrary seriesId="series-1" />);
+		await render(<AddToLibrary seriesId="series-1" />);
 
 		await page.getByRole("button", { name: "Add to library" }).click();
 		await expect
@@ -35,7 +35,7 @@ describe("AddToLibrary", () => {
 
 	test("asks to sign in when the session expired", async () => {
 		mockedAdd.mockResolvedValue("auth-required");
-		render(<AddToLibrary seriesId="series-1" />);
+		await render(<AddToLibrary seriesId="series-1" />);
 
 		await page.getByRole("button", { name: "Add to library" }).click();
 		await expect
@@ -48,7 +48,7 @@ describe("AddToLibrary", () => {
 
 	test("allows retry after a failure", async () => {
 		mockedAdd.mockResolvedValue("failed");
-		render(<AddToLibrary seriesId="series-1" />);
+		await render(<AddToLibrary seriesId="series-1" />);
 
 		await page.getByRole("button", { name: "Add to library" }).click();
 		await expect
@@ -59,7 +59,7 @@ describe("AddToLibrary", () => {
 
 	test("waits for a connection instead of queueing offline", async () => {
 		$offline.setKey("online", false);
-		render(<AddToLibrary seriesId="series-1" />);
+		await render(<AddToLibrary seriesId="series-1" />);
 
 		await expect
 			.element(page.getByRole("button", { name: "Available when online" }))

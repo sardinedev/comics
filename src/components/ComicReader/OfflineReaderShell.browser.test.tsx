@@ -23,7 +23,7 @@ afterEach(() => vi.resetAllMocks());
 describe("OfflineReaderShell", () => {
 	test("shows an accessible loading state while validating storage", async () => {
 		mockedLoadBootstrap.mockImplementation(() => new Promise(() => {}));
-		render(<OfflineReaderShell />);
+		await render(<OfflineReaderShell />);
 
 		await expect.element(page.getByRole("status")).toBeInTheDocument();
 		await expect
@@ -38,7 +38,7 @@ describe("OfflineReaderShell", () => {
 			hasUndownloadedNextIssue: false,
 			offlineMode: true,
 		});
-		render(<OfflineReaderShell />);
+		await render(<OfflineReaderShell />);
 
 		await expect
 			.element(page.getByText("Reader ready for abc"))
@@ -47,7 +47,7 @@ describe("OfflineReaderShell", () => {
 
 	test("routes missing and corrupt bundles back to the saved library", async () => {
 		mockedLoadBootstrap.mockRejectedValue(new Error("corrupt"));
-		render(<OfflineReaderShell />);
+		await render(<OfflineReaderShell />);
 
 		await expect.element(page.getByRole("alert")).toBeInTheDocument();
 		await expect

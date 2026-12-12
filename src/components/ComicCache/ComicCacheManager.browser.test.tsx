@@ -63,7 +63,7 @@ describe("ComicCacheManager", () => {
 			}),
 		]);
 
-		render(<ComicCacheManager />);
+		await render(<ComicCacheManager />);
 
 		const issueLink = page.getByRole("link", { name: "Saga #1" });
 		await expect.element(issueLink).toBeInTheDocument();
@@ -87,7 +87,7 @@ describe("ComicCacheManager", () => {
 			async (issueId) => issueId === "complete",
 		);
 
-		render(<ComicCacheManager />);
+		await render(<ComicCacheManager />);
 
 		await expect
 			.element(page.getByRole("link", { name: "Saga #1" }))
@@ -108,7 +108,7 @@ describe("ComicCacheManager", () => {
 			comic("saga-2", "Saga", 2),
 		]);
 
-		render(<ComicCacheManager />);
+		await render(<ComicCacheManager />);
 
 		const links = page.getByRole("link");
 		await expect.element(links.nth(0)).toHaveTextContent("Monstress #1");
@@ -125,7 +125,7 @@ describe("ComicCacheManager", () => {
 			coverDeleted: false,
 		});
 
-		render(<ComicCacheManager />);
+		await render(<ComicCacheManager />);
 
 		await page.getByRole("button", { name: "Delete Saga #1" }).click();
 		await page.getByRole("button", { name: "Confirm delete Saga #1" }).click();
@@ -140,7 +140,7 @@ describe("ComicCacheManager", () => {
 		mockedGetAll.mockResolvedValue([comic("i1", "Saga", 1)]);
 		mockedGetStorageSummary.mockReturnValue(new Promise(() => {}));
 
-		render(<ComicCacheManager />);
+		await render(<ComicCacheManager />);
 
 		await expect
 			.element(page.getByRole("link", { name: "Saga #1" }))
@@ -160,7 +160,7 @@ describe("ComicCacheManager", () => {
 			coverDeleted: false,
 		});
 
-		render(<ComicCacheManager />);
+		await render(<ComicCacheManager />);
 
 		await expect
 			.element(page.getByText(/4\.0 MB of 100 MB used/))
@@ -199,7 +199,7 @@ describe("ComicCacheManager", () => {
 			coverDeleted: false,
 		});
 
-		render(<ComicCacheManager />);
+		await render(<ComicCacheManager />);
 
 		await page.getByRole("button", { name: "Delete Saga #1" }).click();
 		await page.getByRole("button", { name: "Confirm delete Saga #1" }).click();
@@ -220,7 +220,7 @@ describe("ComicCacheManager", () => {
 		mockedGetAll.mockResolvedValue([comic("i1", "Saga", 1)]);
 		mockedDeleteCachedIssue.mockRejectedValue(new Error("storage failure"));
 
-		render(<ComicCacheManager />);
+		await render(<ComicCacheManager />);
 
 		await page.getByRole("button", { name: "Delete Saga #1" }).click();
 		await page.getByRole("button", { name: "Confirm delete Saga #1" }).click();
@@ -248,12 +248,12 @@ describe("ComicCacheManager", () => {
 			comic("i1", "Saga", 1, { deletionPending: true }),
 		]);
 		vi.mocked(isIssueCached).mockResolvedValue(false);
-		const first = render(<ComicCacheManager />);
+		const first = await render(<ComicCacheManager />);
 		await expect
 			.element(page.getByText("Deletion pending"))
 			.toBeInTheDocument();
-		first.unmount();
-		render(<ComicCacheManager />);
+		await first.unmount();
+		await render(<ComicCacheManager />);
 		await expect
 			.element(page.getByText("Deletion pending"))
 			.toBeInTheDocument();
@@ -284,7 +284,7 @@ describe("ComicCacheManager", () => {
 			coverDeleted: false,
 		});
 
-		render(<ComicCacheManager />);
+		await render(<ComicCacheManager />);
 
 		await expect
 			.element(page.getByRole("link", { name: "Saga #1" }))
@@ -314,7 +314,7 @@ describe("ComicCacheManager", () => {
 				coverDeleted: false,
 			};
 		});
-		render(<ComicCacheManager />);
+		await render(<ComicCacheManager />);
 		await expect
 			.element(page.getByRole("link", { name: "Saga #1" }))
 			.toBeInTheDocument();
@@ -358,15 +358,17 @@ describe("ComicCacheManager", () => {
 
 	test("shows storage unsupported and read error states", async () => {
 		mockedStorageSupported.mockReturnValue(false);
-		const first = render(<ComicCacheManager />);
+		const first = await render(<ComicCacheManager />);
 		await expect
-			.element(page.getByText("Offline comic storage is unavailable"))
+			.element(
+				page.getByText("Offline comic storage is unavailable in this context."),
+			)
 			.toBeInTheDocument();
-		first.unmount();
+		await first.unmount();
 
 		mockedStorageSupported.mockReturnValue(true);
 		mockedGetAll.mockRejectedValue(new Error("IndexedDB failed"));
-		render(<ComicCacheManager />);
+		await render(<ComicCacheManager />);
 		await expect
 			.element(page.getByText("Failed to read downloaded comics."))
 			.toBeInTheDocument();

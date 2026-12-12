@@ -39,12 +39,12 @@
 	"devDependencies": {
 		"@astrojs/check": "0.9.12",
 		"@biomejs/biome": "2.6.10",
-		"@vitest/browser-playwright": "4.1.10",
+		"@vitest/browser-playwright": "5.1.2",
 		"esbuild": "0.28.2",
 		"playwright": "1.65.2",
 		"tsx": "4.23.15",
 		"typescript": "6.0.3",
-		"vitest": "4.1.10",
-		"vitest-browser-preact": "1.1.1"
+		"vitest": "5.1.2",
+		"vitest-browser-preact": "2.0.0"
 	}
 }
