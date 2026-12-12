@@ -73,7 +73,7 @@ describe("SearchBar", () => {
 			}),
 		]);
 		const status = connectivity(true);
-		render(<SearchBar connectivity={status.source} />);
+		await render(<SearchBar connectivity={status.source} />);
 		openSearch();
 
 		await expect
@@ -88,7 +88,7 @@ describe("SearchBar", () => {
 		await expect
 			.element(result)
 			.toHaveAttribute("href", "/comic/issue%2F1/read");
-		await expect.element(result).toHaveTextContent("Downloaded");
+		await expect.element(result).toMatchTextContent("Downloaded");
 		await expect
 			.element(result.getByRole("img"))
 			.toHaveAttribute("src", "/covers/saga-1.jpg");
@@ -99,7 +99,7 @@ describe("SearchBar", () => {
 	test("shows an offline empty state", async () => {
 		const status = connectivity(true);
 		mockedSearchDownloadedComics.mockResolvedValue([]);
-		render(<SearchBar connectivity={status.source} />);
+		await render(<SearchBar connectivity={status.source} />);
 		openSearch();
 		const searchbox = page.getByRole("searchbox", {
 			name: "Search downloaded comics",
@@ -115,7 +115,7 @@ describe("SearchBar", () => {
 		mockedSearchDownloadedComics.mockRejectedValue(
 			new Error("IndexedDB failed"),
 		);
-		render(<SearchBar connectivity={status.source} />);
+		await render(<SearchBar connectivity={status.source} />);
 		openSearch();
 		await page
 			.getByRole("searchbox", { name: "Search downloaded comics" })
@@ -161,7 +161,7 @@ describe("SearchBar", () => {
 		});
 		vi.stubGlobal("fetch", networkFetch);
 		const status = connectivity(false);
-		render(<SearchBar connectivity={status.source} />);
+		await render(<SearchBar connectivity={status.source} />);
 		openSearch();
 
 		const searchbox = page.getByRole("searchbox", { name: "Search series" });
@@ -189,7 +189,7 @@ describe("SearchBar", () => {
 		vi.stubGlobal("fetch", networkFetch);
 		mockedSearchDownloadedComics.mockResolvedValue([comic("issue-2", 2)]);
 		const status = connectivity(false);
-		render(<SearchBar connectivity={status.source} />);
+		await render(<SearchBar connectivity={status.source} />);
 		openSearch();
 		await page.getByRole("searchbox", { name: "Search series" }).fill("Saga");
 		status.setOffline(true);
@@ -211,7 +211,7 @@ describe("SearchBar", () => {
 			vi.fn(() => Promise.reject(new Error("offline"))),
 		);
 		const status = connectivity(false);
-		render(<SearchBar connectivity={status.source} />);
+		await render(<SearchBar connectivity={status.source} />);
 		openSearch();
 		await page.getByRole("searchbox", { name: "Search series" }).fill("Saga");
 

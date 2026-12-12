@@ -24,6 +24,6 @@ pnpm-debug.log*
 
 data/covers/
 
-# vitest browser-mode failure screenshots
+# vitest artifacts & browser-mode screenshots
 __screenshots__/
-.vitest-attachments/
+.vitest/

@@ -18,7 +18,6 @@ export default defineConfig({
 	test: {
 		projects: [
 			{
-				resolve: { alias: aliases },
 				test: {
 					name: "node",
 					environment: "node",
@@ -28,7 +27,6 @@ export default defineConfig({
 			},
 			{
 				resolve: {
-					alias: aliases,
 					dedupe: ["preact", "preact/hooks", "@preact/signals"],
 				},
 				optimizeDeps: {

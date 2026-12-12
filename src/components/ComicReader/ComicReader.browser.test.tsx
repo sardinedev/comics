@@ -188,7 +188,7 @@ describe("ComicReader", () => {
 			// downloadCbz never resolves — we want to assert the loading state.
 			mockedDownloadCbz.mockImplementation(() => new Promise(() => {}));
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 
 			await expect.element(page.getByRole("status")).toBeInTheDocument();
 			await expect.element(page.getByText(/downloading/i)).toBeInTheDocument();
@@ -199,7 +199,7 @@ describe("ComicReader", () => {
 				new Error("Download failed (500)"),
 			);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 
 			await expect.element(page.getByRole("alert")).toBeInTheDocument();
 			await expect
@@ -213,7 +213,7 @@ describe("ComicReader", () => {
 				new Error("Comic archive is corrupted or unreadable"),
 			);
 
-			render(
+			await render(
 				<ComicReader issueId={ISSUE_ID} initialPage={1} offlineMode={true} />,
 			);
 
@@ -229,7 +229,7 @@ describe("ComicReader", () => {
 			setupHappyPath(3);
 			mockedResolveReaderStartPage.mockResolvedValue(2);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 
 			await expect
 				.element(page.getByRole("img", { name: "Page 2" }))
@@ -239,7 +239,7 @@ describe("ComicReader", () => {
 		test("renders the first page once the comic is ready", async () => {
 			setupHappyPath(3);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 
 			await expect
 				.element(page.getByRole("img", { name: "Page 1" }))
@@ -256,20 +256,20 @@ describe("ComicReader", () => {
 				},
 			);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 
 			await expect
 				.element(page.getByRole("img", { name: "Page 1" }))
 				.toBeInTheDocument();
 			await expect
 				.element(page.getByRole("status"))
-				.toHaveTextContent("couldn’t be saved for offline reading");
+				.toMatchTextContent("couldn’t be saved for offline reading");
 		});
 
 		test("clamps initialPage above the page count", async () => {
 			setupHappyPath(2);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={99} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={99} />);
 
 			await expect
 				.element(page.getByRole("img", { name: "Page 2" }))
@@ -279,7 +279,7 @@ describe("ComicReader", () => {
 		test("page counter reflects current page after navigation", async () => {
 			setupHappyPath(3);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 			await expect
 				.element(page.getByRole("img", { name: "Page 1" }))
 				.toBeInTheDocument();
@@ -298,7 +298,7 @@ describe("ComicReader", () => {
 		test("advances to the next page on right tap zone click", async () => {
 			setupHappyPath(3);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 			await expect
 				.element(page.getByRole("img", { name: "Page 1" }))
 				.toBeInTheDocument();
@@ -313,7 +313,7 @@ describe("ComicReader", () => {
 		test("returns to the previous page on left tap zone click", async () => {
 			setupHappyPath(3);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={2} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={2} />);
 			await expect
 				.element(page.getByRole("img", { name: "Page 2" }))
 				.toBeInTheDocument();
@@ -328,7 +328,7 @@ describe("ComicReader", () => {
 		test("ArrowRight advances and ArrowLeft retreats", async () => {
 			setupHappyPath(3);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 			await expect
 				.element(page.getByRole("img", { name: "Page 1" }))
 				.toBeInTheDocument();
@@ -347,7 +347,7 @@ describe("ComicReader", () => {
 		test("does not advance past the last page", async () => {
 			setupHappyPath(2);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={2} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={2} />);
 			await expect
 				.element(page.getByRole("img", { name: "Page 2" }))
 				.toBeInTheDocument();
@@ -362,7 +362,7 @@ describe("ComicReader", () => {
 		test("does not retreat past the first page", async () => {
 			setupHappyPath(2);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 			await expect
 				.element(page.getByRole("img", { name: "Page 1" }))
 				.toBeInTheDocument();
@@ -376,7 +376,7 @@ describe("ComicReader", () => {
 		test("syncs the current page from horizontal scroll-snap movement", async () => {
 			setupHappyPath(3);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 			await expect
 				.element(page.getByRole("img", { name: "Page 1" }))
 				.toBeInTheDocument();
@@ -397,7 +397,7 @@ describe("ComicReader", () => {
 		test("does not treat synthetic unzoomed touch drags as JS page turns", async () => {
 			setupHappyPath(3);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 			await expect
 				.element(page.getByRole("img", { name: "Page 1" }))
 				.toBeInTheDocument();
@@ -416,7 +416,7 @@ describe("ComicReader", () => {
 		test("double-tap zooms into and out of the tapped half of a wide page", async () => {
 			setupHappyPath(1, () => makeSvgBlobUrl(2000, 1000));
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 			await expect
 				.element(page.getByRole("img", { name: "Page 1" }))
 				.toBeInTheDocument();
@@ -442,7 +442,7 @@ describe("ComicReader", () => {
 		test("pans while zoomed and only changes page from a pan edge", async () => {
 			setupHappyPath(2, () => makeSvgBlobUrl(2000, 1000));
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 			await expect
 				.element(page.getByRole("img", { name: "Page 1" }))
 				.toBeInTheDocument();
@@ -478,7 +478,7 @@ describe("ComicReader", () => {
 		test("shows the close button when controls are revealed", async () => {
 			setupHappyPath(2);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 			await expect
 				.element(page.getByRole("img", { name: "Page 1" }))
 				.toBeInTheDocument();
@@ -496,7 +496,7 @@ describe("ComicReader", () => {
 		test("shows a read-next action on the final page when a downloaded next issue is provided", async () => {
 			setupHappyPath(2);
 
-			render(
+			await render(
 				<ComicReader
 					issueId={ISSUE_ID}
 					initialPage={1}
@@ -532,7 +532,7 @@ describe("ComicReader", () => {
 		test("hides the final-page read-next action when no next issue is provided", async () => {
 			setupHappyPath(1);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 			await expect
 				.element(page.getByRole("img", { name: "Page 1" }))
 				.toBeInTheDocument();
@@ -543,7 +543,7 @@ describe("ComicReader", () => {
 		test("shows the canonical gap message on the final page", async () => {
 			setupHappyPath(1);
 
-			render(
+			await render(
 				<ComicReader
 					issueId={ISSUE_ID}
 					initialPage={1}
@@ -561,7 +561,7 @@ describe("ComicReader", () => {
 		test("persists one-based local progress after page navigation", async () => {
 			setupHappyPath(3);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 			await expect
 				.element(page.getByRole("img", { name: "Page 1" }))
 				.toBeInTheDocument();
@@ -579,7 +579,7 @@ describe("ComicReader", () => {
 		test("saves each page once", async () => {
 			setupHappyPath(3);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 			await expect
 				.element(page.getByRole("img", { name: "Page 1" }))
 				.toBeInTheDocument();

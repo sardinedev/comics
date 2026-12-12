@@ -35,7 +35,7 @@ describe("BulkDownload", () => {
 	test("keeps cache actions inside the options menu", async () => {
 		mockedIsIssueCached.mockResolvedValue(false);
 
-		render(<BulkDownload issues={ISSUES} downloadedIssues={ISSUES} />);
+		await render(<BulkDownload issues={ISSUES} downloadedIssues={ISSUES} />);
 
 		await expect
 			.element(page.getByRole("button", { name: "Download options" }))
@@ -67,7 +67,7 @@ describe("BulkDownload", () => {
 			},
 		);
 
-		render(<BulkDownload issues={ISSUES} downloadedIssues={ISSUES} />);
+		await render(<BulkDownload issues={ISSUES} downloadedIssues={ISSUES} />);
 
 		await openOptions();
 
@@ -111,7 +111,7 @@ describe("BulkDownload", () => {
 			},
 		);
 
-		render(
+		await render(
 			<BulkDownload
 				issues={[unreadMissingIssue]}
 				downloadedIssues={[readCachedIssue, unreadMissingIssue]}
@@ -156,7 +156,7 @@ describe("BulkDownload", () => {
 			},
 		);
 
-		render(<BulkDownload issues={issues} downloadedIssues={issues} />);
+		await render(<BulkDownload issues={issues} downloadedIssues={issues} />);
 
 		await openOptions();
 		await page
@@ -164,7 +164,7 @@ describe("BulkDownload", () => {
 			.click();
 
 		const alert = page.getByRole("alert");
-		await expect.element(alert).toHaveTextContent(/Storage is full/);
+		await expect.element(alert).toMatchTextContent(/Storage is full/);
 		await expect
 			.element(alert.getByRole("link", { name: "Cache page" }))
 			.toHaveAttribute("href", "/cache");
@@ -184,7 +184,7 @@ describe("BulkDownload", () => {
 		mockedIsIssueCached.mockResolvedValue(false);
 		mockedDownloadIssueToCache.mockRejectedValue(new SessionExpiredError());
 
-		render(<BulkDownload issues={issues} downloadedIssues={issues} />);
+		await render(<BulkDownload issues={issues} downloadedIssues={issues} />);
 
 		await openOptions();
 		await page
@@ -192,7 +192,7 @@ describe("BulkDownload", () => {
 			.click();
 
 		const alert = page.getByRole("alert");
-		await expect.element(alert).toHaveTextContent(/session has expired/);
+		await expect.element(alert).toMatchTextContent(/session has expired/);
 		await expect
 			.element(alert.getByRole("link", { name: "Sign in again" }))
 			.toHaveAttribute("href", "/login");
@@ -212,7 +212,7 @@ describe("BulkDownload", () => {
 			new OfflineStorageUnavailableError(new Error("denied")),
 		);
 
-		render(<BulkDownload issues={issues} downloadedIssues={issues} />);
+		await render(<BulkDownload issues={issues} downloadedIssues={issues} />);
 
 		await openOptions();
 		await page
@@ -221,7 +221,7 @@ describe("BulkDownload", () => {
 
 		await expect
 			.element(page.getByRole("alert"))
-			.toHaveTextContent(/Couldn’t read the offline cache/);
+			.toMatchTextContent(/Couldn’t read the offline cache/);
 		await expect
 			.element(page.getByRole("button", { name: "Retry 3 issues" }))
 			.toBeInTheDocument();
@@ -235,13 +235,13 @@ describe("BulkDownload", () => {
 		);
 		mockedIsIssueCached.mockImplementation(async (issueId) => issueId === "i1");
 
-		render(<BulkDownload issues={ISSUES} downloadedIssues={ISSUES} />);
+		await render(<BulkDownload issues={ISSUES} downloadedIssues={ISSUES} />);
 
 		await openOptions();
 
 		await expect
 			.element(page.getByRole("alert"))
-			.toHaveTextContent(/Couldn’t read the offline cache/);
+			.toMatchTextContent(/Couldn’t read the offline cache/);
 		await expect
 			.element(page.getByRole("group", { name: "Cache status unknown" }))
 			.toBeInTheDocument();
@@ -266,7 +266,7 @@ describe("BulkDownload", () => {
 	test("shows total downloaded count when no unread issues are eligible", async () => {
 		mockedIsIssueCached.mockResolvedValue(true);
 
-		render(
+		await render(
 			<BulkDownload
 				issues={[]}
 				downloadedIssues={[
