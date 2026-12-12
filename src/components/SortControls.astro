@@ -1,7 +1,6 @@
 ---
 import Icon from "@components/Icon/Icon.astro";
-
-import { browseParams, browseUrl } from "@lib/browsing";
+import { browseParams, browseUrl, SERIES_SORT_OPTIONS } from "@lib/browsing";
 
 type SortOption = {
 	value: string;
@@ -13,14 +12,7 @@ type Props = {
 	options?: SortOption[];
 };
 
-const DEFAULT_OPTIONS: SortOption[] = [
-	{ value: "date-desc", label: "Newest first", icon: "sort-desc" },
-	{ value: "date-asc", label: "Oldest first", icon: "sort-asc" },
-	{ value: "title-asc", label: "Title A–Z", icon: "sort-asc" },
-	{ value: "title-desc", label: "Title Z–A", icon: "sort-desc" },
-];
-
-const { options = DEFAULT_OPTIONS } = Astro.props;
+const { options = SERIES_SORT_OPTIONS } = Astro.props;
 const { sort: currentSort } = browseParams(Astro.url.searchParams);
 ---
 

@@ -1,14 +1,19 @@
-import type { SeriesFilters, SeriesSort } from "@data/elastic/queries";
-
 export const BROWSE_PAGE_SIZE = 24;
 const RESULT_WINDOW = 10_000;
-const SORTS: SeriesSort[] = [
-	"title-asc",
-	"title-desc",
-	"date-asc",
-	"date-desc",
-];
+export const SERIES_SORT_OPTIONS = [
+	{ value: "date-desc", label: "Newest first", icon: "sort-desc" },
+	{ value: "date-asc", label: "Oldest first", icon: "sort-asc" },
+	{ value: "title-asc", label: "Title A–Z", icon: "sort-asc" },
+	{ value: "title-desc", label: "Title Z–A", icon: "sort-desc" },
+] as const;
 const STATES = ["unread", "reading", "read"] as const;
+
+export type SeriesSort = (typeof SERIES_SORT_OPTIONS)[number]["value"];
+export type SeriesFilters = {
+	publisher?: string;
+	year?: string;
+	readingState?: (typeof STATES)[number];
+};
 
 function positiveInteger(input: string | number | null, fallback: number) {
 	if (typeof input === "string" && !/^\d+$/.test(input)) return fallback;
@@ -65,14 +70,16 @@ export async function loadPage<T extends { total: number }>(
 }
 
 export function browseParams(params: URLSearchParams) {
+	const sort = params.get("sort");
+	const state = params.get("state");
 	const filters: SeriesFilters = {
 		publisher: params.get("publisher")?.trim() || undefined,
 		year: params.get("year")?.trim() || undefined,
-		readingState: STATES.find((state) => state === params.get("state")),
+		readingState: STATES.find((value) => value === state),
 	};
 	return {
 		page: pageWindow(params.get("page")).page,
-		sort: SORTS.find((sort) => sort === params.get("sort")),
+		sort: SERIES_SORT_OPTIONS.find((option) => option.value === sort)?.value,
 		filters,
 	};
 }

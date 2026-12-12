@@ -1,6 +1,11 @@
 import type { Issue, ReadingState } from "@data/comics.types";
 import type { estypes } from "@elastic/elasticsearch";
-import { loadPage, type PageWindow } from "@lib/browsing";
+import {
+	loadPage,
+	type PageWindow,
+	type SeriesFilters,
+	type SeriesSort,
+} from "@lib/browsing";
 import { elastic } from "./elastic";
 import { ISSUES_INDEX } from "./models/issue.model";
 
@@ -33,13 +38,7 @@ export type PaginatedResult<T> = {
 	totalPages: number;
 };
 
-export type SeriesSort = "title-asc" | "title-desc" | "date-asc" | "date-desc";
-
-export type SeriesFilters = {
-	publisher?: string;
-	year?: string;
-	readingState?: "unread" | "reading" | "read";
-};
+export type { SeriesFilters, SeriesSort } from "@lib/browsing";
 
 export type SeriesFilterOptions = {
 	publishers: string[];

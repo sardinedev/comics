@@ -13,7 +13,10 @@ import {
 	getIssuesFromVolume,
 	getVolumeDetails,
 } from "@data/comicvine/comicvine";
-import type { ComicvineVolume } from "@data/comicvine/comicvine.types";
+import type {
+	ComicvineIssues,
+	ComicvineVolume,
+} from "@data/comicvine/comicvine.types";
 import { getSeriesCacheManifest, getSeriesIssues } from "@data/elastic/queries";
 import Layout from "@layouts/Layout.astro";
 import {
@@ -30,19 +33,12 @@ const { id } = Astro.params;
 if (!id) return Astro.redirect("/series");
 
 const { page } = browseParams(Astro.url.searchParams);
-const {
-	series,
-	items: issues,
-	readingTotals,
-	page: currentPage,
-	totalPages,
-	total,
-} = await getSeriesIssues(id, page, BROWSE_PAGE_SIZE);
+const library = await getSeriesIssues(id, page, BROWSE_PAGE_SIZE);
+const { series, items: issues, readingTotals, total } = library;
+let { page: currentPage, totalPages } = library;
 
 let cvVolume: ComicvineVolume | null = null;
-let cvPageIssues: Awaited<ReturnType<typeof getIssuesFromVolume>> = [];
-let cvTotalPages = 0;
-let cvPage = 1;
+let cvPageIssues: ComicvineIssues[] = [];
 
 if (!series) {
 	try {
@@ -54,8 +50,8 @@ if (!series) {
 
 	const count = cvVolume.count_of_issues ?? 0;
 	const window = pageWindow(page, BROWSE_PAGE_SIZE, count);
-	cvPage = window.page;
-	cvTotalPages = pageCount(count, window.pageSize);
+	currentPage = window.page;
+	totalPages = pageCount(count, window.pageSize);
 	cvPageIssues =
 		(await getIssuesFromVolume(id, window.from, window.size)) ?? [];
 }
@@ -293,7 +289,7 @@ const cover2 = issues[1]?.issue_cover_url ?? null;
 	)}
 
 	<!-- ComicVine fallback: same issue grid with real covers -->
-	{cvVolume && cvPageIssues && cvPageIssues.length > 0 && (
+	{cvPageIssues.length > 0 && (
 		<CoverGrid>
 			{cvPageIssues.map((issue) => (
 				<CoverLeaf
@@ -308,10 +304,7 @@ const cover2 = issues[1]?.issue_cover_url ?? null;
 		</CoverGrid>
 	)}
 
-	{issues.length > 0 && (
+	{(series ? issues.length > 0 : totalPages > 1) && (
 		<PageNavigator numberOfPages={totalPages} currentPage={currentPage} />
-	)}
-	{cvVolume && cvTotalPages > 1 && (
-		<PageNavigator numberOfPages={cvTotalPages} currentPage={cvPage} />
 	)}
 </Layout>

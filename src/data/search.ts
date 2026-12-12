@@ -1,10 +1,11 @@
-import { BROWSE_PAGE_SIZE, loadPage } from "@lib/browsing";
-import { searchVolumes } from "./comicvine/comicvine";
 import {
-	querySeriesPage,
+	BROWSE_PAGE_SIZE,
+	loadPage,
 	type SeriesFilters,
 	type SeriesSort,
-} from "./elastic/queries";
+} from "@lib/browsing";
+import { searchVolumes } from "./comicvine/comicvine";
+import { querySeriesPage } from "./elastic/queries";
 
 /** Both sources share a page. Never repeat a shorter source's last page. */
 export function searchSeries(
