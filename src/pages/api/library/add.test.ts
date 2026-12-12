@@ -89,6 +89,21 @@ describe("POST /api/library/add", () => {
 	test.each([
 		{ body: { data: { comic: [], issues: [] } }, status: 200 },
 		{ body: { result: "unknown", data: "Comic already exists" }, status: 200 },
+		{
+			body: { success: true, data: { comic: [{}], issues: [{}] } },
+			status: 200,
+		},
+		{
+			body: { success: true, data: { comic: [{ id: " " }], issues: [] } },
+			status: 200,
+		},
+		{
+			body: {
+				success: true,
+				data: { comic: [{ id: "series-3" }], issues: [{ id: "" }] },
+			},
+			status: 200,
+		},
 		{ body: { result: "success", data: {} }, status: 200 },
 		{
 			body: { success: true, data: { comic: [null], issues: [null] } },

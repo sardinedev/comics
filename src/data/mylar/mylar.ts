@@ -119,13 +119,33 @@ async function requestData<T>(
 	return { result: "success", data: payload.data };
 }
 
+function isNonBlank(value: unknown): value is string {
+	return typeof value === "string" && value.trim().length > 0;
+}
+
+function hasRecordIds(data: unknown): boolean {
+	return (
+		Array.isArray(data) &&
+		data.every((entry) => isObject(entry) && isNonBlank(entry.id))
+	);
+}
+
 function isComicWithIssues(data: unknown): data is MylarComicWithIssues {
 	return (
-		isObject(data) &&
-		Array.isArray(data.comic) &&
-		data.comic.every(isObject) &&
-		Array.isArray(data.issues) &&
-		data.issues.every(isObject)
+		isObject(data) && hasRecordIds(data.comic) && hasRecordIds(data.issues)
+	);
+}
+
+function isHistory(data: unknown): data is MylarHistoryItem[] {
+	return (
+		Array.isArray(data) &&
+		data.every(
+			(entry) =>
+				isObject(entry) &&
+				isNonBlank(entry.IssueID) &&
+				isNonBlank(entry.Status) &&
+				isNonBlank(entry.DateAdded),
+		)
 	);
 }
 
@@ -146,7 +166,9 @@ function isAlreadyAdded(payload: Record<string, unknown>): boolean {
 }
 
 export function mylarGetAllSeries() {
-	return requestData<MylarComic[]>("getIndex", Array.isArray);
+	return requestData("getIndex", (data): data is MylarComic[] =>
+		hasRecordIds(data),
+	);
 }
 
 export function mylarGetSeries(id: string) {
@@ -185,7 +207,7 @@ export async function mylarAddSeries(
 }
 
 export function mylarGetHistory() {
-	return requestData<MylarHistoryItem[]>("getHistory", Array.isArray);
+	return requestData("getHistory", isHistory);
 }
 
 function requestBytes(

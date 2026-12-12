@@ -84,6 +84,49 @@ describe("Mylar JSON requests", () => {
 		},
 	);
 
+	test.each([null, {}, { id: " " }, { id: 1 }])(
+		"rejects an invalid series index entry: %j",
+		async (entry) => {
+			fetchMock.mockResolvedValue(
+				Response.json({ success: true, data: [{ id: "1" }, entry] }),
+			);
+			await expect(mylarGetAllSeries()).rejects.toThrow(
+				"Mylar getIndex: invalid response data",
+			);
+		},
+	);
+
+	const downloaded = {
+		IssueID: "1",
+		Status: "Downloaded",
+		DateAdded: "2026-01-02 12:00:00",
+	};
+	test.each([
+		null,
+		{ ...downloaded, IssueID: "  " },
+		{ ...downloaded, Status: null },
+		{ ...downloaded, DateAdded: undefined },
+		{ ...downloaded, Status: "Post-Processed", DateAdded: 123 },
+	])("rejects an invalid history entry: %j", async (entry) => {
+		fetchMock.mockResolvedValue(
+			Response.json({ success: true, data: [downloaded, entry] }),
+		);
+		await expect(mylarGetHistory()).rejects.toThrow(
+			"Mylar getHistory: invalid response data",
+		);
+	});
+
+	test("preserves valid index and history entries", async () => {
+		const series = { id: "1", name: "Series" };
+		fetchMock
+			.mockResolvedValueOnce(Response.json({ success: true, data: [series] }))
+			.mockResolvedValueOnce(
+				Response.json({ success: true, data: [downloaded] }),
+			);
+		expect((await mylarGetAllSeries()).data).toEqual([series]);
+		expect((await mylarGetHistory()).data).toEqual([downloaded]);
+	});
+
 	test.each([{ comic: [] }, { comic: [], issues: [] }])(
 		"rejects invalid or missing comic data: %j",
 		async (data) => {
