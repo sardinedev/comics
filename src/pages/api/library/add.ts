@@ -23,24 +23,6 @@ function isValidIdentifier(value: unknown, maxLength: number): value is string {
 	return true;
 }
 
-function isAlreadyAdded(value: unknown): boolean {
-	const description =
-		value instanceof Error
-			? value.message.toLowerCase()
-			: String(JSON.stringify(value) ?? "").toLowerCase();
-	return (
-		description.includes("already added") ||
-		description.includes("already exists") ||
-		description.includes("comic exists")
-	);
-}
-
-function isFailedMylarResult(value: unknown): boolean {
-	if (!value || typeof value !== "object" || !("result" in value)) return false;
-	const result = String((value as { result?: unknown }).result).toLowerCase();
-	return result === "error" || result === "failed" || result === "failure";
-}
-
 export const POST: APIRoute = async ({ request }) => {
 	let body: unknown;
 	try {
@@ -58,25 +40,9 @@ export const POST: APIRoute = async ({ request }) => {
 
 	const normalisedSeriesId = seriesId.trim();
 	try {
-		const result = await mylarAddSeries(normalisedSeriesId);
-		if (isFailedMylarResult(result) && !isAlreadyAdded(result)) {
-			throw new Error("Mylar rejected the add-series request");
-		}
-		return json(
-			{
-				status: isAlreadyAdded(result) ? "already-added" : "accepted",
-				seriesId: normalisedSeriesId,
-				result,
-			},
-			200,
-		);
+		const status = await mylarAddSeries(normalisedSeriesId);
+		return json({ status, seriesId: normalisedSeriesId }, 200);
 	} catch (error) {
-		if (isAlreadyAdded(error)) {
-			return json(
-				{ status: "already-added", seriesId: normalisedSeriesId },
-				200,
-			);
-		}
 		console.error("Failed to add series to library", error);
 		return json({ error: "Failed to add series to library" }, 502);
 	}

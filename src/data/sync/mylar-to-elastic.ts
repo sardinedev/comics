@@ -301,28 +301,13 @@ export async function syncMylarToElastic(
 	const nowIso = new Date().toISOString();
 
 	// === EXTRACT: Fetch all data from Mylar ===
-	const seriesResp = await mylarGetAllSeries();
-
-	if (!seriesResp?.data) {
-		throw new Error(
-			`Failed to fetch series from Mylar. Response: ${JSON.stringify(seriesResp)}`,
-		);
-	}
-
-	const allSeries = seriesResp.data;
+	const { data: allSeries } = await mylarGetAllSeries();
 	const series = options.seriesLimit
 		? allSeries.slice(0, options.seriesLimit)
 		: allSeries;
 
-	const historyResp = await mylarGetHistory();
-
-	if (!historyResp?.data) {
-		throw new Error(
-			`Failed to fetch history from Mylar. Response: ${JSON.stringify(historyResp)}`,
-		);
-	}
-
-	const downloadedAtByIssueId = buildDownloadedAtMap(historyResp.data);
+	const { data: history } = await mylarGetHistory();
+	const downloadedAtByIssueId = buildDownloadedAtMap(history);
 
 	const stats: SyncStats = {
 		seriesSeen: allSeries.length,

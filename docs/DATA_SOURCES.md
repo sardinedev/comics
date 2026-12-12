@@ -40,6 +40,9 @@ Shared shapes live next to the clients:
 **Implementation**
 
 - `src/data/mylar/mylar.ts`
+- Mylar requests have a 10-second deadline that includes reading the response body. Issue archive downloads have 60 seconds.
+- JSON commands require a successful HTTP status and a valid Mylar response. The client supports both `success` and `result` envelopes and the plain array returned by `getUpcoming`.
+- `POST /api/library/add` returns 200 with `accepted` or `already-added` for recognized responses and 502 for upstream failures. The client sends the add command once and reports errors without including request URLs or response bodies.
 
 ### Comic Vine (public API)
 
