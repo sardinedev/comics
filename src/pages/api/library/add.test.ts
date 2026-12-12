@@ -45,6 +45,10 @@ describe("POST /api/library/add", () => {
 
 	test.each([
 		{ result: "success", data: { comic: [], issues: [] } },
+		{
+			success: true,
+			data: { comic: [{ id: "series-1" }], issues: [{ id: "1" }] },
+		},
 		{ success: true, data: "Successfully queued up addding id: series-1" },
 	])("accepts a recognized successful response: %j", async (body) => {
 		fetchMock.mockResolvedValue(Response.json(body));
@@ -86,6 +90,21 @@ describe("POST /api/library/add", () => {
 		{ body: { data: { comic: [], issues: [] } }, status: 200 },
 		{ body: { result: "unknown", data: "Comic already exists" }, status: 200 },
 		{ body: { result: "success", data: {} }, status: 200 },
+		{
+			body: { success: true, data: { comic: [null], issues: [null] } },
+			status: 200,
+		},
+		{
+			body: {
+				success: true,
+				data: { comic: [{ id: "series-3" }, 1], issues: [] },
+			},
+			status: 200,
+		},
+		{
+			body: { success: true, data: { comic: [], issues: [{ id: "1" }, []] } },
+			status: 200,
+		},
 		{
 			body: { result: "failure", data: "Database already exists" },
 			status: 200,

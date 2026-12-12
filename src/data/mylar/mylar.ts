@@ -121,7 +121,11 @@ async function requestData<T>(
 
 function isComicWithIssues(data: unknown): data is MylarComicWithIssues {
 	return (
-		isObject(data) && Array.isArray(data.comic) && Array.isArray(data.issues)
+		isObject(data) &&
+		Array.isArray(data.comic) &&
+		data.comic.every(isObject) &&
+		Array.isArray(data.issues) &&
+		data.issues.every(isObject)
 	);
 }
 
@@ -149,7 +153,7 @@ export function mylarGetSeries(id: string) {
 	return requestData<MylarComicWithIssues>(
 		"getComic",
 		(data): data is MylarComicWithIssues =>
-			isComicWithIssues(data) && isObject(data.comic[0]),
+			isComicWithIssues(data) && data.comic.length > 0,
 		{ id },
 	);
 }
