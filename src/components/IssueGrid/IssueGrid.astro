@@ -16,7 +16,7 @@ const { currentPage, totalNumberOfPages } = Astro.props;
 <section class={`${styles.util} mb-6 flex items-center justify-between`}>
 	<p class="text-xs text-slate-500">
 		Page <span class="font-semibold text-slate-300">{currentPage}</span> of{" "}
-		<span class="font-semibold text-slate-300">{totalNumberOfPages}</span>
+		<span class="font-semibold text-slate-300">{totalNumberOfPages || 1}</span>
 	</p>
 	<div class="flex items-center gap-2">
 		<slot name="toolbar" />
@@ -30,4 +30,6 @@ const { currentPage, totalNumberOfPages } = Astro.props;
 	<slot />
 </CoverGrid>
 
-<PageNavigator numberOfPages={totalNumberOfPages} currentPage={currentPage} />
+{totalNumberOfPages > 1 && (
+	<PageNavigator numberOfPages={totalNumberOfPages} currentPage={currentPage} />
+)}

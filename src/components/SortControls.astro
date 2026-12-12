@@ -1,6 +1,8 @@
 ---
 import Icon from "@components/Icon/Icon.astro";
 
+import { browseParams, browseUrl } from "@lib/browsing";
+
 type SortOption = {
 	value: string;
 	label: string;
@@ -19,14 +21,7 @@ const DEFAULT_OPTIONS: SortOption[] = [
 ];
 
 const { options = DEFAULT_OPTIONS } = Astro.props;
-const currentSort = Astro.url.searchParams.get("sort") ?? "";
-
-function sortUrl(value: string) {
-	const params = new URLSearchParams(Astro.url.searchParams);
-	params.set("sort", value);
-	params.set("page", "1");
-	return `?${params.toString()}`;
-}
+const { sort: currentSort } = browseParams(Astro.url.searchParams);
 ---
 
 <button
@@ -45,7 +40,7 @@ function sortUrl(value: string) {
 		{options.map((opt, i) => (
 			<li class:list={[{ "border-t border-slate-800": i > 0 }]}>
 				<a
-					href={sortUrl(opt.value)}
+					href={browseUrl(Astro.url, "sort", opt.value)}
 					class:list={[
 						"flex items-center gap-3 px-4 py-3 text-xs font-bold uppercase tracking-widest transition-colors hover:bg-slate-800 hover:text-amber-500",
 						currentSort === opt.value ? "text-amber-500" : "text-slate-400",

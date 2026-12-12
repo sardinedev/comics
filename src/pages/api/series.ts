@@ -1,15 +1,9 @@
 import { getAllSeries } from "@data/elastic/queries";
+import { seriesApiParams } from "@lib/browsing";
 import type { APIRoute } from "astro";
 
 export const GET: APIRoute = async ({ url }) => {
-	const page = Math.max(
-		1,
-		parseInt(url.searchParams.get("page") ?? "1", 10) || 1,
-	);
-	const pageSize = Math.min(
-		100,
-		Math.max(1, parseInt(url.searchParams.get("pageSize") ?? "20", 10) || 20),
-	);
+	const { page, pageSize } = seriesApiParams(url.searchParams);
 
 	try {
 		const series = await getAllSeries(page, pageSize);

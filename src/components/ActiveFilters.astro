@@ -3,6 +3,8 @@
  * Displays the active sort label and dismissible filter chips.
  * Reads all state from URL params — no props required for current values.
  */
+import { browseParams, browseUrl } from "@lib/browsing";
+
 type Props = {
 	/** Label shown when no sort param is set. */
 	defaultSortLabel?: string;
@@ -17,27 +19,19 @@ const SORT_LABELS: Record<string, string> = {
 	"title-desc": "Title Z–A",
 };
 
-const sortParam = Astro.url.searchParams.get("sort") ?? "";
-const sortLabel = SORT_LABELS[sortParam] ?? null;
-
-function clearUrl(key: string) {
-	const params = new URLSearchParams(Astro.url.searchParams);
-	params.delete(key);
-	params.set("page", "1");
-	return `?${params.toString()}`;
-}
+const { sort, filters } = browseParams(Astro.url.searchParams);
+const sortLabel = sort ? SORT_LABELS[sort] : null;
 
 const activeFilters: { label: string; clearUrl: string }[] = [];
-for (const [key, display] of [
-	["state", "State"],
-	["publisher", "Publisher"],
-	["year", "Year"],
-] as [string, string][]) {
-	const val = Astro.url.searchParams.get(key);
+for (const [key, display, val] of [
+	["state", "State", filters.readingState],
+	["publisher", "Publisher", filters.publisher],
+	["year", "Year", filters.year],
+] as const) {
 	if (val)
 		activeFilters.push({
 			label: `${display}: ${val}`,
-			clearUrl: clearUrl(key),
+			clearUrl: browseUrl(Astro.url, key, null),
 		});
 }
 ---
