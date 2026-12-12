@@ -131,6 +131,10 @@ describe("Mylar JSON requests", () => {
 	test.each([
 		{ comic: [] },
 		{ comic: [], issues: [] },
+		{ comic: [], issues: [{ id: "i1", number: "1" }] },
+		{ comic: [{ id: "s2" }], issues: [{ id: "i1", number: "1" }] },
+		{ comic: [{ id: "s1" }, { id: "s2" }], issues: [] },
+		{ comic: [{ id: "s1" }, { id: "s1" }], issues: [] },
 		{ comic, issues: [{ id: "i1" }] },
 		{ comic, issues: [{ id: "i1", number: 1 }] },
 		{ comic, issues: [{ id: "i1", number: "" }] },

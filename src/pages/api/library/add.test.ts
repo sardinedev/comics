@@ -90,6 +90,29 @@ describe("POST /api/library/add", () => {
 		{ body: { data: { comic: [], issues: [] } }, status: 200 },
 		{ body: { result: "unknown", data: "Comic already exists" }, status: 200 },
 		{
+			body: { success: true, data: { comic: [{ id: "other" }], issues: [] } },
+			status: 200,
+		},
+		{
+			body: {
+				success: true,
+				message: "Comic already exists",
+				data: { comic: [{ id: "other" }], issues: [] },
+			},
+			status: 200,
+		},
+		{
+			body: {
+				success: true,
+				data: { comic: [{ id: "series-3" }, { id: "other" }], issues: [] },
+			},
+			status: 200,
+		},
+		{
+			body: { success: true, data: { comic: [], issues: [{ id: "1" }] } },
+			status: 200,
+		},
+		{
 			body: { success: true, data: { comic: [{}], issues: [{}] } },
 			status: 200,
 		},

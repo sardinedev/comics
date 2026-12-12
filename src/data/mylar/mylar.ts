@@ -1,8 +1,8 @@
 import { env } from "@lib/env";
 import type {
-	MylarComic,
 	MylarComicWithIssues,
 	MylarHistoryItem,
+	MylarRecord,
 } from "./mylar.types";
 
 const MYLAR_API_KEY = env("MYLAR_API_KEY");
@@ -123,16 +123,23 @@ function isNonBlank(value: unknown): value is string {
 	return typeof value === "string" && value.trim().length > 0;
 }
 
-function hasRecordIds(data: unknown): boolean {
+function hasRecordIds(data: unknown): data is MylarRecord[] {
 	return (
 		Array.isArray(data) &&
 		data.every((entry) => isObject(entry) && isNonBlank(entry.id))
 	);
 }
 
-function isComicWithIssues(data: unknown): data is MylarComicWithIssues {
+function isRequestedComic(
+	data: unknown,
+	id: string,
+): data is { comic: [MylarRecord]; issues: MylarRecord[] } {
 	return (
-		isObject(data) && hasRecordIds(data.comic) && hasRecordIds(data.issues)
+		isObject(data) &&
+		hasRecordIds(data.comic) &&
+		data.comic.length === 1 &&
+		data.comic[0].id === id &&
+		hasRecordIds(data.issues)
 	);
 }
 
@@ -166,24 +173,21 @@ function isAlreadyAdded(payload: Record<string, unknown>): boolean {
 }
 
 export function mylarGetAllSeries() {
-	return requestData("getIndex", (data): data is MylarComic[] =>
-		hasRecordIds(data),
-	);
+	return requestData("getIndex", hasRecordIds);
 }
 
 export function mylarGetSeries(id: string) {
 	return requestData<MylarComicWithIssues>(
 		"getComic",
 		(data): data is MylarComicWithIssues =>
-			isComicWithIssues(data) &&
-			data.comic.length > 0 &&
+			isRequestedComic(data, id) &&
 			data.issues.every((issue) => isNonBlank(issue.number)),
 		{ id },
 	);
 }
 
 export function mylarGetUpcoming() {
-	return requestData<MylarComic[]>("getUpcoming", Array.isArray, {
+	return requestData<unknown[]>("getUpcoming", Array.isArray, {
 		include_downloaded_issues: "Y",
 	});
 }
@@ -193,14 +197,25 @@ export async function mylarAddSeries(
 ): Promise<"accepted" | "already-added"> {
 	const command = "addComic";
 	const { successful, payload } = await requestJson(command, { id });
+	const { data } = payload;
+	const structured = isObject(data) && ("comic" in data || "issues" in data);
+	if (structured) {
+		// Legacy queue acknowledgements can contain two empty lists.
+		const empty =
+			Array.isArray(data.comic) &&
+			data.comic.length === 0 &&
+			Array.isArray(data.issues) &&
+			data.issues.length === 0;
+		if (!empty && !isRequestedComic(data, id))
+			throw new MylarRequestError(command, "invalid response data");
+	}
 	if (isAlreadyAdded(payload)) return "already-added";
 	if (!successful)
 		throw new MylarRequestError(command, "upstream rejected the request");
 
 	// Mylar spells “adding” with three d's in its queue acknowledgement.
-	const { data } = payload;
 	if (
-		isComicWithIssues(data) ||
+		structured ||
 		data === `Successfully queued up addding id: ${id}` ||
 		data === `Successfully queued up adding id: ${id}`
 	)
