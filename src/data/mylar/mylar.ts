@@ -175,7 +175,9 @@ export function mylarGetSeries(id: string) {
 	return requestData<MylarComicWithIssues>(
 		"getComic",
 		(data): data is MylarComicWithIssues =>
-			isComicWithIssues(data) && data.comic.length > 0,
+			isComicWithIssues(data) &&
+			data.comic.length > 0 &&
+			data.issues.every((issue) => isNonBlank(issue.number)),
 		{ id },
 	);
 }

@@ -127,16 +127,40 @@ describe("Mylar JSON requests", () => {
 		expect((await mylarGetHistory()).data).toEqual([downloaded]);
 	});
 
-	test.each([{ comic: [] }, { comic: [], issues: [] }])(
-		"rejects invalid or missing comic data: %j",
-		async (data) => {
-			fetchMock.mockResolvedValue(Response.json({ success: true, data }));
-
-			await expect(mylarGetSeries("series-1")).rejects.toThrow(
-				"Mylar getComic: invalid response data",
-			);
+	const comic = [{ id: "s1" }];
+	test.each([
+		{ comic: [] },
+		{ comic: [], issues: [] },
+		{ comic, issues: [{ id: "i1" }] },
+		{ comic, issues: [{ id: "i1", number: 1 }] },
+		{ comic, issues: [{ id: "i1", number: "" }] },
+		{
+			comic,
+			issues: [
+				{ id: "i1", number: "1" },
+				{ id: "i2", number: "  " },
+			],
 		},
-	);
+	])("rejects invalid or missing comic data: %j", async (data) => {
+		fetchMock.mockResolvedValue(Response.json({ success: true, data }));
+
+		await expect(mylarGetSeries("s1")).rejects.toThrow(
+			"Mylar getComic: invalid response data",
+		);
+	});
+
+	test("preserves zero and fractional issue numbers", async () => {
+		const data = {
+			comic,
+			issues: [
+				{ id: "i1", number: "0" },
+				{ id: "i2", number: "1.5" },
+			],
+		};
+		fetchMock.mockResolvedValue(Response.json({ success: true, data }));
+
+		expect((await mylarGetSeries("s1")).data).toEqual(data);
+	});
 
 	test("keeps successful results and encodes inputs as query values", async () => {
 		const data = { comic: [{ id: "series & 1" }], issues: [] };
