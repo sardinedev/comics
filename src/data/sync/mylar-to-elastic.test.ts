@@ -238,6 +238,70 @@ describe("syncMylarToElastic", () => {
 		expect(payload.doc.added_to_library_at).toMatch(/^2026-01-02T12:00:00/);
 	});
 
+	it.each(["Annual", "Infinity", "1e999"])(
+		"keeps an existing issue number when Mylar returns %s",
+		async (number) => {
+			mockedMylarGetSeries.mockResolvedValue({
+				result: "success",
+				data: { comic: [{ id: "s1" }], issues: [{ id: "i1", number }] },
+			});
+
+			await sync.syncMylarToElastic();
+
+			const { doc, upsert } = elasticState.bulk.mock.calls[0][0].body[1];
+			expect(doc).not.toHaveProperty("issue_number");
+			expect(upsert.issue_number).toBe(0);
+		},
+	);
+
+	it.each([
+		["0", 0],
+		["1.5", 1.5],
+		["12A", 12],
+	])("syncs %s as issue number %d", async (number, expected) => {
+		mockedMylarGetSeries.mockResolvedValue({
+			result: "success",
+			data: { comic: [{ id: "s1" }], issues: [{ id: "i1", number }] },
+		});
+
+		await sync.syncMylarToElastic();
+
+		const { doc, upsert } = elasticState.bulk.mock.calls[0][0].body[1];
+		expect(doc.issue_number).toBe(expected);
+		expect(upsert.issue_number).toBe(expected);
+	});
+
+	it("leaves existing metadata untouched when optional fields are unavailable", async () => {
+		mockedMylarGetSeries.mockResolvedValue({
+			result: "success",
+			data: {
+				comic: [{ id: "s1", publisher: null, totalIssues: null }],
+				issues: [
+					{
+						id: "i1",
+						number: "1",
+						imageURL: null,
+						releaseDate: null,
+						issueDate: "0000-00-00",
+						name: null,
+						status: "Unrecognized",
+					},
+				],
+			},
+		});
+
+		await sync.syncMylarToElastic();
+
+		const { doc, upsert } = elasticState.bulk.mock.calls[0][0].body[1];
+		expect(doc).toStrictEqual({
+			issue_id: "i1",
+			series_id: "s1",
+			issue_number: 1,
+			synced_at: expect.any(String),
+		});
+		expect(upsert.issue_date).toBe("1900-01-01");
+	});
+
 	it("optionally enriches from ComicVine and caches covers", async () => {
 		const syncPromise = sync.syncMylarToElastic({
 			refresh: "false",

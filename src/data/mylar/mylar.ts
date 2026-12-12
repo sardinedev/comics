@@ -1,142 +1,265 @@
 import { env } from "@lib/env";
 import type {
-	MylarComic,
 	MylarComicWithIssues,
 	MylarHistoryItem,
+	MylarRecord,
 } from "./mylar.types";
 
 const MYLAR_API_KEY = env("MYLAR_API_KEY");
 const MYLAR_URL = env("MYLAR_URL") ?? "http://192.168.50.190:8090";
+const REQUEST_TIMEOUT_MS = 10_000;
+const DOWNLOAD_TIMEOUT_MS = 60_000;
 
-export type MylarResponse<T> = {
-	result: string;
+type MylarCommand =
+	| "addComic"
+	| "downloadIssue"
+	| "getArt"
+	| "getComic"
+	| "getHistory"
+	| "getIndex"
+	| "getUpcoming";
+
+type MylarResponse<T> = {
+	result: "success";
 	data: T;
 };
 
-/**
- * Generic function to make requests to the Mylar API.
- * @param endpoint The API endpoint to call.
- * @param method The HTTP method to use (default is GET).
- * @returns A promise that resolves to the MylarResponse.
- */
-export async function mylar<T>(
-	endpoint: string,
-	method = "GET",
-): Promise<MylarResponse<T>> {
-	const req = await fetch(
-		`${MYLAR_URL}/api?cmd=${endpoint}&apikey=${MYLAR_API_KEY}`,
-		{
-			method,
-			headers: {
-				"Content-Type": "application/json",
-			},
-		},
+class MylarRequestError extends Error {
+	constructor(command: MylarCommand, reason: string) {
+		super(`Mylar ${command}: ${reason}`);
+		this.name = "MylarRequestError";
+	}
+}
+
+async function request<T>(
+	command: MylarCommand,
+	readResponse: (response: Response) => Promise<T>,
+	params: Record<string, string> = {},
+	timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<T> {
+	const signal = AbortSignal.timeout(timeoutMs);
+	let response: Response | undefined;
+	try {
+		const url = new URL(`${MYLAR_URL.replace(/\/+$/, "")}/api`);
+		url.search = new URLSearchParams({
+			cmd: command,
+			...params,
+			apikey: MYLAR_API_KEY ?? "",
+		}).toString();
+		response = await fetch(url, { signal, redirect: "manual" });
+		if (!response.ok) {
+			throw new MylarRequestError(command, `HTTP ${response.status}`);
+		}
+		return await readResponse(response);
+	} catch (error) {
+		if (!response?.bodyUsed) void response?.body?.cancel().catch(() => {});
+		if (error instanceof MylarRequestError) throw error;
+		if (signal.aborted)
+			throw new MylarRequestError(command, `timed out after ${timeoutMs} ms`);
+		if (!response) throw new MylarRequestError(command, "request failed");
+		throw new MylarRequestError(
+			command,
+			error instanceof SyntaxError
+				? "returned invalid JSON"
+				: "could not read the response body",
+		);
+	}
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+async function requestJson(
+	command: MylarCommand,
+	params?: Record<string, string>,
+) {
+	const payload = await request<unknown>(
+		command,
+		(response) => response.json(),
+		params,
 	);
+	// getUpcoming can return a bare list instead of a response envelope.
+	if (command === "getUpcoming" && Array.isArray(payload)) {
+		return { successful: true, payload: { data: payload } };
+	}
+	const invalid = () =>
+		new MylarRequestError(command, "invalid response envelope");
+	if (!isObject(payload)) throw invalid();
 
-	return req.json();
+	// If both formats are present, their outcomes must agree.
+	let successful = payload.success;
+	if ("result" in payload) {
+		if (typeof payload.result !== "string") throw invalid();
+		const result = payload.result.toLowerCase();
+		if (!["success", "error", "failed", "failure"].includes(result))
+			throw invalid();
+		const legacySuccess = result === "success";
+		if ("success" in payload && successful !== legacySuccess) throw invalid();
+		successful = legacySuccess;
+	}
+	if (
+		typeof successful !== "boolean" ||
+		(successful && (payload.data === undefined || payload.error != null))
+	)
+		throw invalid();
+	return { successful, payload };
 }
 
-/**
- * Fetches all comic series from Mylar.
- * @returns A promise that resolves to the MylarResponse containing an array of MylarComic.
- */
+async function requestData<T>(
+	command: MylarCommand,
+	isValidData: (data: unknown) => data is T,
+	params?: Record<string, string>,
+): Promise<MylarResponse<T>> {
+	const { successful, payload } = await requestJson(command, params);
+	if (!successful)
+		throw new MylarRequestError(command, "upstream rejected the request");
+	if (!isValidData(payload.data))
+		throw new MylarRequestError(command, "invalid response data");
+	return { result: "success", data: payload.data };
+}
+
+function isNonBlank(value: unknown): value is string {
+	return typeof value === "string" && value.trim().length > 0;
+}
+
+function hasRecordIds(data: unknown): data is MylarRecord[] {
+	return (
+		Array.isArray(data) &&
+		data.every((entry) => isObject(entry) && isNonBlank(entry.id))
+	);
+}
+
+function isRequestedComic(
+	data: unknown,
+	id: string,
+): data is { comic: [MylarRecord]; issues: MylarRecord[] } {
+	return (
+		isObject(data) &&
+		hasRecordIds(data.comic) &&
+		data.comic.length === 1 &&
+		data.comic[0].id === id &&
+		hasRecordIds(data.issues)
+	);
+}
+
+function isHistory(data: unknown): data is MylarHistoryItem[] {
+	return (
+		Array.isArray(data) &&
+		data.every(
+			(entry) =>
+				isObject(entry) &&
+				isNonBlank(entry.IssueID) &&
+				isNonBlank(entry.Status) &&
+				isNonBlank(entry.DateAdded),
+		)
+	);
+}
+
+function isAlreadyAdded(payload: Record<string, unknown>): boolean {
+	const { data, error, message } = payload;
+	const messages = [
+		message,
+		isObject(error) ? error.message : error,
+		isObject(data) ? data.message : data,
+	];
+	return messages.some(
+		(value) =>
+			typeof value === "string" &&
+			/^(?:(?:comic |series )?already (?:added|exists)|comic exists)[.!]?$/i.test(
+				value.trim(),
+			),
+	);
+}
+
 export function mylarGetAllSeries() {
-	try {
-		return mylar<MylarComic[]>("getIndex");
-	} catch (error) {
-		console.error(error);
-		throw new Error("Failed to fetch indexer status from Mylar.");
-	}
+	return requestData("getIndex", hasRecordIds);
 }
 
-/**
- * Fetches a specific comic series from Mylar by its ID.
- * @param id The unique identifier of the comic series.
- * @returns A promise that resolves to the MylarResponse containing MylarComicWithIssues.
- */
 export function mylarGetSeries(id: string) {
-	try {
-		return mylar<MylarComicWithIssues>(`getComic&id=${id}`);
-	} catch (error) {
-		console.error(error);
-		throw new Error("Failed to fetch series from Mylar.");
-	}
+	return requestData<MylarComicWithIssues>(
+		"getComic",
+		(data): data is MylarComicWithIssues =>
+			isRequestedComic(data, id) &&
+			data.issues.every((issue) => isNonBlank(issue.number)),
+		{ id },
+	);
 }
 
-/**
- * Fetches upcoming comics from Mylar.
- * @returns A promise that resolves to the MylarResponse containing an array of MylarComic.
- */
 export function mylarGetUpcoming() {
-	try {
-		return mylar<MylarComic[]>("getUpcoming&include_downloaded_issues=Y");
-	} catch (error) {
-		console.error(error);
-		throw new Error("Failed to fetch upcoming comics from Mylar.");
-	}
+	return requestData<unknown[]>("getUpcoming", Array.isArray, {
+		include_downloaded_issues: "Y",
+	});
 }
 
-/**
- * Adds a new comic series to Mylar by its ID.
- * @param id The unique identifier of the comic series to add.
- * @returns A promise that resolves to the MylarResponse containing MylarComicWithIssues.
- */
-export function mylarAddSeries(id: string) {
-	try {
-		return mylar<MylarComicWithIssues>(`addComic&id=${id}`);
-	} catch (error) {
-		console.error(error);
-		throw new Error("Failed to add series to Mylar.");
+export async function mylarAddSeries(
+	id: string,
+): Promise<"accepted" | "already-added"> {
+	const command = "addComic";
+	const { successful, payload } = await requestJson(command, { id });
+	const { data } = payload;
+	const structured = isObject(data) && ("comic" in data || "issues" in data);
+	if (structured) {
+		// Legacy queue acknowledgements can contain two empty lists.
+		const empty =
+			Array.isArray(data.comic) &&
+			data.comic.length === 0 &&
+			Array.isArray(data.issues) &&
+			data.issues.length === 0;
+		if (!empty && !isRequestedComic(data, id))
+			throw new MylarRequestError(command, "invalid response data");
 	}
+	if (isAlreadyAdded(payload)) return "already-added";
+	if (!successful)
+		throw new MylarRequestError(command, "upstream rejected the request");
+
+	// Mylar spells “adding” with three d's in its queue acknowledgement.
+	if (
+		structured ||
+		data === `Successfully queued up addding id: ${id}` ||
+		data === `Successfully queued up adding id: ${id}`
+	)
+		return "accepted";
+	throw new MylarRequestError(command, "invalid response data");
 }
 
-/**
- * Fetches recent download history from Mylar (snatched/downloaded issues).
- * @returns A promise that resolves to the MylarResponse containing an array of MylarHistoryItem.
- */
 export function mylarGetHistory() {
-	try {
-		return mylar<MylarHistoryItem[]>("getHistory");
-	} catch (error) {
-		console.error(error);
-		throw new Error("Failed to fetch history from Mylar.");
-	}
+	return requestData("getHistory", isHistory);
 }
 
-/**
- * Downloads a comic issue file (CBZ/CBR) from Mylar.
- * @param issueId The ComicVine issue ID
- * @returns Uint8Array of the file bytes or null if failed/not downloaded
- */
+function requestBytes(
+	command: "downloadIssue" | "getArt",
+	id: string,
+	timeoutMs?: number,
+): Promise<Uint8Array> {
+	return request(
+		command,
+		async (response) => {
+			const contentType = response.headers.get("content-type") ?? "";
+			if (contentType.toLowerCase().includes("application/json")) {
+				throw new MylarRequestError(command, "returned JSON instead of a file");
+			}
+			return new Uint8Array(await response.arrayBuffer());
+		},
+		{ id },
+		timeoutMs,
+	);
+}
+
+/** Downloads an issue archive, or returns null so callers can fall back. */
 export async function mylarDownloadIssue(
 	issueId: string,
 ): Promise<Uint8Array | null> {
 	try {
-		const res = await fetch(
-			`${MYLAR_URL}/api?cmd=downloadIssue&id=${issueId}&apikey=${MYLAR_API_KEY}`,
+		const data = await requestBytes(
+			"downloadIssue",
+			issueId,
+			DOWNLOAD_TIMEOUT_MS,
 		);
-		if (!res.ok) {
-			console.error(`Mylar downloadIssue failed: ${res.status}`);
-			return null;
-		}
-		// Check content type - should be application/octet-stream or similar for file
-		const contentType = res.headers.get("content-type") ?? "";
-		if (contentType.includes("application/json")) {
-			// Error response from Mylar (file not found, not downloaded, etc.)
-			const json = await res.json();
-			console.error("Mylar downloadIssue returned error:", json);
-			return null;
-		}
 
-		const arrayBuffer = await res.arrayBuffer();
-		const data = new Uint8Array(arrayBuffer);
-
-		// Detect archive type from magic bytes
-		// ZIP (CBZ): starts with "PK" (0x50 0x4B)
-		// RAR (CBR): starts with "Rar!" (0x52 0x61 0x72 0x21)
-		const isZip = data.length >= 2 && data[0] === 0x50 && data[1] === 0x4b;
+		// ZIP (CBZ) starts with "PK", RAR (CBR) starts with "Rar!".
+		const isZip = data[0] === 0x50 && data[1] === 0x4b;
 		const isRar =
-			data.length >= 4 &&
 			data[0] === 0x52 &&
 			data[1] === 0x61 &&
 			data[2] === 0x72 &&
@@ -147,21 +270,11 @@ export async function mylarDownloadIssue(
 				`Issue ${issueId} is CBR (RAR format): ${(data.length / 1024 / 1024).toFixed(2)} MB - ` +
 					`RAR extraction not supported, will use fallback cover`,
 			);
-			// Return data anyway - let covers.ts handle the fallback
 			return data;
 		}
 
 		if (!isZip) {
-			console.error(
-				`Mylar downloadIssue returned invalid data for ${issueId}: ` +
-					`size=${data.length}, first bytes=[${data.slice(0, 10).join(", ")}], ` +
-					`content-type=${contentType}`,
-			);
-			// Log first 200 chars if it looks like text
-			if (data.length > 0 && data[0] < 128) {
-				const text = new TextDecoder().decode(data.slice(0, 200));
-				console.error(`Response text preview: ${text}`);
-			}
+			console.error("Mylar downloadIssue: invalid archive");
 			return null;
 		}
 
@@ -170,37 +283,19 @@ export async function mylarDownloadIssue(
 		);
 		return data;
 	} catch (error) {
-		console.error("Error downloading issue from Mylar:", error);
+		console.error(error);
 		return null;
 	}
 }
 
-/**
- * Downloads series cover art from Mylar's getArt endpoint.
- * @param seriesId The ComicVine series/volume ID (ComicID)
- * @returns Uint8Array of image bytes or null if failed
- */
+/** Downloads series cover art, or returns null if it is unavailable. */
 export async function mylarGetSeriesArt(
 	seriesId: string,
 ): Promise<Uint8Array | null> {
 	try {
-		const res = await fetch(
-			`${MYLAR_URL}/api?cmd=getArt&id=${seriesId}&apikey=${MYLAR_API_KEY}`,
-		);
-		if (!res.ok) {
-			console.error(`Mylar getArt failed: ${res.status}`);
-			return null;
-		}
-		// Check content type - should be image/jpeg for success
-		const contentType = res.headers.get("content-type") ?? "";
-		if (contentType.includes("application/json")) {
-			// Error response
-			return null;
-		}
-		const arrayBuffer = await res.arrayBuffer();
-		return new Uint8Array(arrayBuffer);
+		return await requestBytes("getArt", seriesId);
 	} catch (error) {
-		console.error("Error fetching series art from Mylar:", error);
+		console.error(error);
 		return null;
 	}
 }

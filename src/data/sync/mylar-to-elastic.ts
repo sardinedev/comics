@@ -8,10 +8,11 @@ import {
 	mylarGetHistory,
 	mylarGetSeries,
 } from "../mylar/mylar";
-import type {
-	MylarComic,
-	MylarHistoryItem,
-	MylarIssue,
+import {
+	ISSUE_STATUSES,
+	type MylarHistoryItem,
+	type MylarIssueDetails,
+	type MylarRecord,
 } from "../mylar/mylar.types";
 
 /**
@@ -56,7 +57,7 @@ export type SyncStats = {
  *
  * TypeScript will enforce that any changes to Issue are reflected here automatically.
  */
-type IssueElasticDoc = Omit<
+type IssueMetadata = Omit<
 	Issue,
 	| "reading_state"
 	| "started_reading_at"
@@ -68,6 +69,10 @@ type IssueElasticDoc = Omit<
 	| "user_rating"
 >;
 
+// Missing source values must leave existing numbers and dates untouched.
+type IssueElasticDoc = Omit<IssueMetadata, "issue_number" | "issue_date"> &
+	Partial<Pick<IssueMetadata, "issue_number" | "issue_date">>;
+
 /**
  * Complete document shape for inserts (upsert case).
  *
@@ -77,7 +82,7 @@ type IssueElasticDoc = Omit<
  * Note: This requires all reading state fields to be present (not optional),
  * so we pick them explicitly and make them required.
  */
-type IssueElasticUpsert = IssueElasticDoc & {
+type IssueElasticUpsert = IssueMetadata & {
 	reading_state: ReadingState;
 	current_page: number;
 	is_favorite: boolean;
@@ -100,48 +105,25 @@ function parseMylarHistoryDateAdded(dateAdded: string): string | null {
 	return date.toISOString();
 }
 
-/**
- * Choose the best issue date from available sources.
- *
- * Priority order:
- * 1. ComicVine store_date (most accurate when available)
- * 2. Mylar releaseDate (if not 0000-00-00)
- * 3. Mylar issueDate (if not 0000-00-00)
- * 4. Fallback to 1900-01-01 for unknown dates
- *
- * @param issue - Mylar issue data
- * @param comicVineStoreDate - Optional ComicVine store date (enrichment)
- * @returns ISO date string (YYYY-MM-DD)
- */
-function pickIssueDate(issue: MylarIssue, comicVineStoreDate?: string): string {
-	// Priority 1: ComicVine store_date (most accurate)
-	if (comicVineStoreDate) {
-		return comicVineStoreDate;
-	}
-
-	// Priority 2: Mylar releaseDate (if valid)
-	if (issue.releaseDate !== "0000-00-00") {
-		return issue.releaseDate;
-	}
-
-	// Priority 3: Mylar issueDate (if valid)
-	if (issue.issueDate !== "0000-00-00") {
-		return issue.issueDate;
-	}
-
-	// Fallback: Unknown date placeholder
-	return "1900-01-01";
+function optionalText(value: unknown): string | undefined {
+	return typeof value === "string" && value.trim() ? value : undefined;
 }
 
-/**
- * Convert issue number string to float.
- *
- * Supports fractional issues like "1.1", "2.5", etc.
- * Returns 0 if parsing fails.
- */
-function toFloatIssueNumber(numberStr: string): number {
+function pickIssueDate(issue: MylarIssueDetails, comicVineStoreDate?: string) {
+	for (const value of [
+		comicVineStoreDate,
+		issue.releaseDate,
+		issue.issueDate,
+	]) {
+		const date = optionalText(value);
+		if (date && date !== "0000-00-00") return date;
+	}
+}
+
+// Preserve fractional numbers and numeric prefixes such as "12A".
+function toFloatIssueNumber(numberStr: string): number | undefined {
 	const parsedValue = Number.parseFloat(numberStr);
-	return Number.isFinite(parsedValue) ? parsedValue : 0;
+	return Number.isFinite(parsedValue) ? parsedValue : undefined;
 }
 
 /**
@@ -150,12 +132,16 @@ function toFloatIssueNumber(numberStr: string): number {
  * This denormalizes series info into each issue document for fast querying
  * without joins (Elasticsearch doesn't support JOINs efficiently).
  */
-function buildSeriesInfo(series: MylarComic) {
+function buildSeriesInfo(series: MylarRecord) {
 	return {
-		series_name: series.name,
-		series_year: series.year,
-		series_publisher: series.publisher,
-		series_total_issues: series.totalIssues,
+		series_name: optionalText(series.name),
+		series_year: optionalText(series.year),
+		series_publisher: optionalText(series.publisher),
+		series_total_issues:
+			typeof series.totalIssues === "number" &&
+			Number.isInteger(series.totalIssues)
+				? series.totalIssues
+				: undefined,
 	} satisfies Partial<IssueElasticDoc>;
 }
 
@@ -175,14 +161,14 @@ function buildSeriesInfo(series: MylarComic) {
  * @param opts - Additional fields (cover URL, description, dates)
  */
 function buildIssueBaseDoc(
-	issue: MylarIssue,
-	series: MylarComic,
+	issue: MylarIssueDetails,
+	series: MylarRecord,
 	opts: {
 		nowIso: string;
 		coverUrl?: string;
 		thumbHash?: string;
 		issueDescription?: string;
-		issueDate: string;
+		issueDate?: string;
 		addedToLibraryAt?: string;
 		characters?: string[];
 	},
@@ -195,14 +181,14 @@ function buildIssueBaseDoc(
 		series_id: series.id,
 
 		issue_number: toFloatIssueNumber(issue.number),
-		issue_name: issue.name ?? undefined,
+		issue_name: optionalText(issue.name),
 		issue_description: opts.issueDescription,
 		issue_date: opts.issueDate,
 		issue_cover_url: opts.coverUrl,
 		issue_cover_thumb_hash: opts.thumbHash,
 		characters: opts.characters,
 		...seriesInfo,
-		download_status: issue.status,
+		download_status: ISSUE_STATUSES.find((status) => status === issue.status),
 		added_to_library_at: opts.addedToLibraryAt,
 		synced_at: opts.nowIso,
 	};
@@ -210,6 +196,8 @@ function buildIssueBaseDoc(
 	// Build complete document for insert case (includes reading state defaults)
 	const upsert: IssueElasticUpsert = {
 		...doc,
+		issue_number: doc.issue_number ?? 0,
+		issue_date: doc.issue_date ?? "1900-01-01",
 		reading_state: "unread",
 		current_page: 0,
 		is_favorite: false,
@@ -301,28 +289,13 @@ export async function syncMylarToElastic(
 	const nowIso = new Date().toISOString();
 
 	// === EXTRACT: Fetch all data from Mylar ===
-	const seriesResp = await mylarGetAllSeries();
-
-	if (!seriesResp?.data) {
-		throw new Error(
-			`Failed to fetch series from Mylar. Response: ${JSON.stringify(seriesResp)}`,
-		);
-	}
-
-	const allSeries = seriesResp.data;
+	const { data: allSeries } = await mylarGetAllSeries();
 	const series = options.seriesLimit
 		? allSeries.slice(0, options.seriesLimit)
 		: allSeries;
 
-	const historyResp = await mylarGetHistory();
-
-	if (!historyResp?.data) {
-		throw new Error(
-			`Failed to fetch history from Mylar. Response: ${JSON.stringify(historyResp)}`,
-		);
-	}
-
-	const downloadedAtByIssueId = buildDownloadedAtMap(historyResp.data);
+	const { data: history } = await mylarGetHistory();
+	const downloadedAtByIssueId = buildDownloadedAtMap(history);
 
 	const stats: SyncStats = {
 		seriesSeen: allSeries.length,
@@ -363,7 +336,7 @@ export async function syncMylarToElastic(
 		}[] = [];
 
 		for (const issue of issues) {
-			let coverUrl: string | undefined = issue.imageURL;
+			let coverUrl = optionalText(issue.imageURL);
 			let thumbHash: string | undefined;
 			let issueDescription: string | undefined;
 			let comicVineStoreDate: string | undefined;
@@ -423,7 +396,7 @@ export async function syncMylarToElastic(
 		stats.issuesUpserted += issueDocs.length;
 
 		console.info(
-			`Synced series ${seriesInfo.id} (${seriesInfo.name}) issues=${issueDocs.length}`,
+			`Synced series ${seriesInfo.id} (${optionalText(seriesInfo.name) ?? "unknown"}) issues=${issueDocs.length}`,
 		);
 	}
 
