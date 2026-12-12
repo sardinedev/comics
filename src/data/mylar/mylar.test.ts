@@ -26,7 +26,6 @@ beforeEach(() => {
 afterEach(() => {
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
-	vi.useRealTimers();
 });
 
 describe("Mylar JSON requests", () => {
@@ -156,25 +155,25 @@ describe("Mylar JSON requests", () => {
 	test.each(["headers", "body"])(
 		"times out waiting for response %s",
 		async (stage) => {
-			vi.useFakeTimers();
-			const neverFinishes = new Promise<never>(() => {});
+			const controller = new AbortController();
+			const timeout = vi
+				.spyOn(AbortSignal, "timeout")
+				.mockReturnValue(controller.signal);
+			function abort(): never {
+				controller.abort();
+				throw controller.signal.reason;
+			}
 			const response = new Response();
-			const readBody = vi
-				.spyOn(response, "json")
-				.mockReturnValue(neverFinishes);
+			vi.spyOn(response, "json").mockImplementation(abort);
+			if (stage === "headers")
+				fetchMock.mockImplementation(async () => abort());
+			else fetchMock.mockResolvedValue(response);
 
-			fetchMock.mockReturnValue(
-				stage === "headers" ? neverFinishes : Promise.resolve(response),
-			);
-			const responseError = expect(mylarGetHistory()).rejects.toThrow(
+			await expect(mylarGetHistory()).rejects.toThrow(
 				"Mylar getHistory: timed out after 10000 ms",
 			);
-
-			await vi.advanceTimersByTimeAsync(10_000);
-			await responseError;
-			const [, options] = fetchMock.mock.calls[0];
-			expect(options?.signal?.aborted).toBe(true);
-			expect(readBody).toHaveBeenCalledTimes(stage === "headers" ? 0 : 1);
+			expect(timeout).toHaveBeenCalledWith(10_000);
+			expect(fetchMock.mock.calls[0][1]?.signal).toBe(controller.signal);
 			expect(fetchMock).toHaveBeenCalledTimes(1);
 		},
 	);

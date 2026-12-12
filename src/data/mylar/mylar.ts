@@ -37,53 +37,32 @@ async function request<T>(
 	params: Record<string, string> = {},
 	timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<T> {
-	const controller = new AbortController();
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const timeout = new Promise<never>((_, reject) => {
-		timer = setTimeout(() => {
-			reject(new MylarRequestError(command, `timed out after ${timeoutMs} ms`));
-			controller.abort();
-		}, timeoutMs);
-	});
-
+	const signal = AbortSignal.timeout(timeoutMs);
+	let response: Response | undefined;
 	try {
-		return await Promise.race([fetchAndRead(), timeout]);
-	} finally {
-		clearTimeout(timer);
-	}
-
-	async function fetchAndRead(): Promise<T> {
-		let response: Response;
-		try {
-			const url = new URL(`${MYLAR_URL.replace(/\/+$/, "")}/api`);
-			url.search = new URLSearchParams({
-				cmd: command,
-				...params,
-				apikey: MYLAR_API_KEY ?? "",
-			}).toString();
-			response = await fetch(url, {
-				signal: controller.signal,
-				redirect: "manual",
-			});
-		} catch {
-			throw new MylarRequestError(command, "request failed");
-		}
-
+		const url = new URL(`${MYLAR_URL.replace(/\/+$/, "")}/api`);
+		url.search = new URLSearchParams({
+			cmd: command,
+			...params,
+			apikey: MYLAR_API_KEY ?? "",
+		}).toString();
+		response = await fetch(url, { signal, redirect: "manual" });
 		if (!response.ok) {
-			controller.abort();
 			throw new MylarRequestError(command, `HTTP ${response.status}`);
 		}
-
-		try {
-			return await readResponse(response);
-		} catch (error) {
-			if (error instanceof MylarRequestError) throw error;
-			const reason =
-				error instanceof SyntaxError
-					? "returned invalid JSON"
-					: "could not read the response body";
-			throw new MylarRequestError(command, reason);
-		}
+		return await readResponse(response);
+	} catch (error) {
+		if (!response?.bodyUsed) void response?.body?.cancel().catch(() => {});
+		if (error instanceof MylarRequestError) throw error;
+		if (signal.aborted)
+			throw new MylarRequestError(command, `timed out after ${timeoutMs} ms`);
+		if (!response) throw new MylarRequestError(command, "request failed");
+		throw new MylarRequestError(
+			command,
+			error instanceof SyntaxError
+				? "returned invalid JSON"
+				: "could not read the response body",
+		);
 	}
 }
 
@@ -91,69 +70,53 @@ function isObject(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function readEnvelope(command: MylarCommand, payload: unknown) {
-	const invalidEnvelope = () =>
+async function requestJson(
+	command: MylarCommand,
+	params?: Record<string, string>,
+) {
+	const payload = await request<unknown>(
+		command,
+		(response) => response.json(),
+		params,
+	);
+	// getUpcoming can return a bare list instead of a response envelope.
+	if (command === "getUpcoming" && Array.isArray(payload)) {
+		return { successful: true, payload: { data: payload } };
+	}
+	const invalid = () =>
 		new MylarRequestError(command, "invalid response envelope");
-	if (!isObject(payload)) throw invalidEnvelope();
+	if (!isObject(payload)) throw invalid();
 
-	let successful: boolean | undefined;
+	// If both formats are present, their outcomes must agree.
+	let successful = payload.success;
 	if ("result" in payload) {
-		const result =
-			typeof payload.result === "string" && payload.result.toLowerCase();
-		if (result === "success") {
-			successful = true;
-		} else if (
-			result === "error" ||
-			result === "failed" ||
-			result === "failure"
-		) {
-			successful = false;
-		} else {
-			throw invalidEnvelope();
-		}
+		if (typeof payload.result !== "string") throw invalid();
+		const result = payload.result.toLowerCase();
+		if (!["success", "error", "failed", "failure"].includes(result))
+			throw invalid();
+		const legacySuccess = result === "success";
+		if ("success" in payload && successful !== legacySuccess) throw invalid();
+		successful = legacySuccess;
 	}
-
-	if ("success" in payload) {
-		if (
-			typeof payload.success !== "boolean" ||
-			(successful !== undefined && successful !== payload.success)
-		) {
-			throw invalidEnvelope();
-		}
-		successful = payload.success;
-	}
-
 	if (
-		successful === undefined ||
+		typeof successful !== "boolean" ||
 		(successful && (payload.data === undefined || payload.error != null))
-	) {
-		throw invalidEnvelope();
-	}
+	)
+		throw invalid();
 	return { successful, payload };
 }
 
-function requestData<T>(
+async function requestData<T>(
 	command: MylarCommand,
 	isValidData: (data: unknown) => data is T,
 	params?: Record<string, string>,
 ): Promise<MylarResponse<T>> {
-	return request(
-		command,
-		async (response) => {
-			const json: unknown = await response.json();
-			// Mylar's getUpcoming command also returns a bare array.
-			if (command === "getUpcoming" && isValidData(json)) {
-				return { result: "success", data: json };
-			}
-			const { successful, payload } = readEnvelope(command, json);
-			if (!successful)
-				throw new MylarRequestError(command, "upstream rejected the request");
-			if (!isValidData(payload.data))
-				throw new MylarRequestError(command, "invalid response data");
-			return { result: "success", data: payload.data };
-		},
-		params,
-	);
+	const { successful, payload } = await requestJson(command, params);
+	if (!successful)
+		throw new MylarRequestError(command, "upstream rejected the request");
+	if (!isValidData(payload.data))
+		throw new MylarRequestError(command, "invalid response data");
+	return { result: "success", data: payload.data };
 }
 
 function isComicWithIssues(data: unknown): data is MylarComicWithIssues {
@@ -197,33 +160,24 @@ export function mylarGetUpcoming() {
 	});
 }
 
-export function mylarAddSeries(
+export async function mylarAddSeries(
 	id: string,
 ): Promise<"accepted" | "already-added"> {
 	const command = "addComic";
-	return request(
-		command,
-		async (response) => {
-			const { successful, payload } = readEnvelope(
-				command,
-				await response.json(),
-			);
-			if (isAlreadyAdded(payload)) return "already-added";
-			if (!successful)
-				throw new MylarRequestError(command, "upstream rejected the request");
+	const { successful, payload } = await requestJson(command, { id });
+	if (isAlreadyAdded(payload)) return "already-added";
+	if (!successful)
+		throw new MylarRequestError(command, "upstream rejected the request");
 
-			const { data } = payload;
-			const queuedId =
-				typeof data === "string"
-					? /^Successfully queued up addd?ing id: (.+)$/.exec(data)?.[1]
-					: undefined;
-			if (!isComicWithIssues(data) && queuedId !== id) {
-				throw new MylarRequestError(command, "invalid response data");
-			}
-			return "accepted";
-		},
-		{ id },
-	);
+	// Mylar spells “adding” with three d's in its queue acknowledgement.
+	const { data } = payload;
+	if (
+		isComicWithIssues(data) ||
+		data === `Successfully queued up addding id: ${id}` ||
+		data === `Successfully queued up adding id: ${id}`
+	)
+		return "accepted";
+	throw new MylarRequestError(command, "invalid response data");
 }
 
 export function mylarGetHistory() {
@@ -240,7 +194,6 @@ function requestBytes(
 		async (response) => {
 			const contentType = response.headers.get("content-type") ?? "";
 			if (contentType.toLowerCase().includes("application/json")) {
-				void response.body?.cancel().catch(() => {});
 				throw new MylarRequestError(command, "returned JSON instead of a file");
 			}
 			return new Uint8Array(await response.arrayBuffer());
