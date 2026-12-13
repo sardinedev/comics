@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { POST } from "./add";
+import { GET, POST } from "./add";
+
+const { isSeriesIndexed } = vi.hoisted(() => ({
+	isSeriesIndexed: vi.fn<(seriesId: string) => Promise<boolean>>(),
+}));
+vi.mock("@data/elastic/queries", () => ({ isSeriesIndexed }));
 
 vi.mock("@lib/env", () => ({
 	env: (key: string) =>
@@ -22,6 +27,7 @@ async function post(body: unknown): Promise<Response> {
 
 beforeEach(() => {
 	fetchMock.mockReset();
+	isSeriesIndexed.mockReset();
 	vi.stubGlobal("fetch", fetchMock);
 });
 
@@ -196,4 +202,48 @@ describe("POST /api/library/add", () => {
 			expect(fetchMock).toHaveBeenCalledTimes(1);
 		},
 	);
+});
+
+describe("GET /api/library/add", () => {
+	async function get(query: string): Promise<Response> {
+		const url = new URL(`https://comics.example/api/library/add${query}`);
+		return GET({ url } as never);
+	}
+
+	test.each([true, false])("reports indexed: %s", async (indexed) => {
+		isSeriesIndexed.mockResolvedValue(indexed);
+
+		const response = await get("?seriesId=%20series-1%20");
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ indexed, seriesId: "series-1" });
+		expect(isSeriesIndexed).toHaveBeenCalledWith("series-1");
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	test.each(["", "?seriesId=", "?seriesId=%20"])(
+		"validates the series id: %j",
+		async (query) => {
+			const response = await get(query);
+
+			expect(response.status).toBe(400);
+			expect(isSeriesIndexed).not.toHaveBeenCalled();
+		},
+	);
+
+	test("reports an index failure without details", async () => {
+		const log = vi.spyOn(console, "error").mockImplementation(() => {});
+		isSeriesIndexed.mockRejectedValue(new Error("Elasticsearch down"));
+
+		const response = await get("?seriesId=series-1");
+
+		expect(response.status).toBe(502);
+		expect(await response.json()).toEqual({
+			error: "Failed to check library indexing",
+		});
+		expect(log).toHaveBeenCalledWith(
+			"Failed to check library indexing",
+			expect.any(Error),
+		);
+	});
 });

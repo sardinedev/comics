@@ -1,3 +1,4 @@
+import { isSeriesIndexed } from "@data/elastic/queries";
 import { mylarAddSeries } from "@data/mylar/mylar";
 import type { APIRoute } from "astro";
 
@@ -23,6 +24,27 @@ function isValidIdentifier(value: unknown, maxLength: number): value is string {
 	return true;
 }
 
+/** Reports whether the scheduled sync has indexed an added series yet. */
+export const GET: APIRoute = async ({ url }) => {
+	const seriesId = url.searchParams.get("seriesId");
+	if (!isValidIdentifier(seriesId, 128)) {
+		return json({ error: "seriesId must be a non-empty string" }, 400);
+	}
+
+	const normalisedSeriesId = seriesId.trim();
+	try {
+		const indexed = await isSeriesIndexed(normalisedSeriesId);
+		return json({ indexed, seriesId: normalisedSeriesId }, 200);
+	} catch (error) {
+		console.error("Failed to check library indexing", error);
+		return json({ error: "Failed to check library indexing" }, 502);
+	}
+};
+
+/**
+ * Asks Mylar to track a series. `accepted` and `already-added` only mean Mylar
+ * has it; the series becomes browsable after the next scheduled sync.
+ */
 export const POST: APIRoute = async ({ request }) => {
 	let body: unknown;
 	try {

@@ -5,6 +5,7 @@ process.env.ELASTIC_API_KEY = "test-api-key";
 process.env.ELASTIC_URL = "http://localhost:9200";
 
 const elasticState = {
+	count: vi.fn(),
 	get: vi.fn(),
 	search: vi.fn(),
 	update: vi.fn(),
@@ -15,6 +16,7 @@ const elasticState = {
 vi.mock("@elastic/elasticsearch", () => {
 	return {
 		Client: class {
+			count = (...args: unknown[]) => elasticState.count(...args);
 			get = (...args: unknown[]) => elasticState.get(...args);
 			search = (...args: unknown[]) => elasticState.search(...args);
 			update = (...args: unknown[]) => elasticState.update(...args);
@@ -43,6 +45,20 @@ const nextIssue: Issue = {
 	download_status: "Downloaded",
 	synced_at: "2026-01-01T00:00:00.000Z",
 };
+
+describe("isSeriesIndexed", () => {
+	test.each([
+		{ count: 3, indexed: true },
+		{ count: 0, indexed: false },
+	])("reports $indexed for $count issues", async ({ count, indexed }) => {
+		elasticState.count.mockResolvedValueOnce({ count });
+
+		await expect(queries.isSeriesIndexed("series-1")).resolves.toBe(indexed);
+		expect(elasticState.count).toHaveBeenLastCalledWith(
+			expect.objectContaining({ query: { term: { series_id: "series-1" } } }),
+		);
+	});
+});
 
 describe("getIssue", () => {
 	test("returns null only when Elasticsearch reports a missing document", async () => {

@@ -18,6 +18,7 @@ import type {
 	ComicvineVolume,
 } from "@data/comicvine/comicvine.types";
 import { getSeriesCacheManifest, getSeriesIssues } from "@data/elastic/queries";
+import { mylarHasSeriesIssues } from "@data/mylar/mylar";
 import Layout from "@layouts/Layout.astro";
 import {
 	BROWSE_PAGE_SIZE,
@@ -29,6 +30,7 @@ import {
 import { readPercent } from "@util/seriesReading";
 
 const { id } = Astro.params;
+const MYLAR_STATUS_TIMEOUT_MS = 3_000;
 
 if (!id) return Astro.redirect("/series");
 
@@ -39,8 +41,17 @@ let { page: currentPage, totalPages } = library;
 
 let cvVolume: ComicvineVolume | null = null;
 let cvPageIssues: ComicvineIssues[] = [];
+// Mylar may already have issues for a series the sync has not indexed yet.
+let inMylar = false;
 
 if (!series) {
+	const tracked = mylarHasSeriesIssues(id, MYLAR_STATUS_TIMEOUT_MS).catch(
+		(error) => {
+			// Unknown is safe: adding again reports that Mylar already has it.
+			console.error("Failed to check whether Mylar tracks series", error);
+			return false;
+		},
+	);
 	try {
 		cvVolume = await getVolumeDetails(id);
 	} catch {
@@ -54,6 +65,7 @@ if (!series) {
 	totalPages = pageCount(count, window.pageSize);
 	cvPageIssues =
 		(await getIssuesFromVolume(id, window.from, window.size)) ?? [];
+	inMylar = await tracked;
 }
 
 /**
@@ -249,7 +261,9 @@ const cover2 = issues[1]?.issue_cover_url ?? null;
 					)}
 				</div>
 
-				{cvVolume && <AddToLibrary client:only="preact" seriesId={id} />}
+				{cvVolume && (
+					<AddToLibrary client:only="preact" seriesId={id} inMylar={inMylar} />
+				)}
 
 				<div class="h-1 mt-2 w-full overflow-hidden bg-slate-800">
 					<div class="h-full bg-amber-500" style={`width: ${readPct}%`}></div>
