@@ -96,13 +96,21 @@ export async function saveReadingProgress(
 		updatedAt: now.toISOString(),
 		syncStatus: "pending",
 	};
-	// Any newer save, local or online, supersedes an in-flight online one.
+	// Claim the issue before awaiting storage: any newer save, local or
+	// online, supersedes this one and its online fallback.
 	onlineSaves.get(progress.issueId)?.abort(SUPERSEDED);
+	const controller = new AbortController();
+	onlineSaves.set(progress.issueId, controller);
 	try {
 		await offlineProgress.put(progress);
 	} catch (localError) {
-		return saveProgressOnline(progress, localError);
+		if (controller.signal.aborted) {
+			releaseOnlineSave(progress.issueId, controller);
+			throw new ProgressSaveError(localError, "superseded");
+		}
+		return saveProgressOnline(progress, localError, controller);
 	}
+	releaseOnlineSave(progress.issueId, controller);
 	// While the server is failing, leave the save to the scheduled retry
 	// instead of pushing every pending record on each page turn.
 	if (retryTimer === undefined) void syncPendingProgress();
@@ -111,25 +119,26 @@ export async function saveReadingProgress(
 }
 
 /** Sends progress that could not be stored locally straight to the server. */
+function releaseOnlineSave(issueId: string, controller: AbortController) {
+	if (onlineSaves.get(issueId) === controller) onlineSaves.delete(issueId);
+}
+
 async function saveProgressOnline(
 	progress: OfflineProgressRecord,
 	localError: unknown,
+	controller: AbortController,
 ): Promise<SaveReadingProgressResult> {
 	console.warn(
 		"[offline] Could not store reading progress locally",
 		localError,
 	);
-	const controller = new AbortController();
-	onlineSaves.set(progress.issueId, controller);
 	const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 	let outcome: SendOutcome;
 	try {
 		outcome = await sendProgress(progress, controller.signal);
 	} finally {
 		clearTimeout(timeout);
-		if (onlineSaves.get(progress.issueId) === controller) {
-			onlineSaves.delete(progress.issueId);
-		}
+		releaseOnlineSave(progress.issueId, controller);
 	}
 	if (outcome.kind !== "saved") {
 		const superseded = controller.signal.reason === SUPERSEDED;

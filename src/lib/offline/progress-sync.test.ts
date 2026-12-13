@@ -203,6 +203,31 @@ describe("saveReadingProgress when local storage fails", () => {
 		expect(records.get(other.issueId)).toEqual(other);
 	});
 
+	test("starts only the newest fallback when pending local writes fail together", async () => {
+		const { ProgressSaveError, saveReadingProgress } = await loadSync();
+		const { offlineProgress } = await import("./database");
+		const storageOpen = Promise.withResolvers<void>();
+		vi.spyOn(offlineProgress, "put").mockImplementation(async () => {
+			await storageOpen.promise;
+			throw localError;
+		});
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		fetchMock.mockResolvedValue(savedResponse(9, "2026-08-16T12:35:00.000Z"));
+
+		const older = saveReadingProgress(input, now);
+		const newer = saveReadingProgress(
+			{ ...input, currentPage: 9 },
+			new Date("2026-08-16T12:35:00.000Z"),
+		);
+		storageOpen.resolve();
+
+		await expect(older).rejects.toBeInstanceOf(ProgressSaveError);
+		await expect(older).rejects.toMatchObject({ reason: "superseded" });
+		await expect(newer).resolves.toMatchObject({ status: "saved-online" });
+		expect(fetchMock).toHaveBeenCalledOnce();
+		expect(fetchMock.mock.calls[0]?.[1]?.body).toContain('"current_page":9');
+	});
+
 	test("cancels an online save when a newer save is stored locally", async () => {
 		const { ProgressSaveError, saveReadingProgress } = await loadSync();
 		const { offlineProgress } = await import("./database");

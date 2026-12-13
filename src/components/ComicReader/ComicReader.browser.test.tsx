@@ -611,11 +611,11 @@ describe("ComicReader", () => {
 				},
 			}));
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 
 			await expect
 				.element(page.getByRole("status"))
-				.toHaveTextContent("saved online only");
+				.toMatchTextContent("saved online only");
 			await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
 			await userEvent.keyboard("{ArrowRight}");
 			await expect
@@ -630,10 +630,10 @@ describe("ComicReader", () => {
 				new Error("storage and network failed"),
 			);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 
 			const alert = page.getByRole("alert");
-			await expect.element(alert).toHaveTextContent("couldn’t be saved");
+			await expect.element(alert).toMatchTextContent("couldn’t be saved");
 			await expect
 				.element(page.getByText(/saved online only/))
 				.not.toBeInTheDocument();
@@ -655,7 +655,7 @@ describe("ComicReader", () => {
 				new Error("storage and network failed"),
 			);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 
 			const retry = page.getByRole("alert").getByRole("button", {
 				name: "Retry",
@@ -669,7 +669,7 @@ describe("ComicReader", () => {
 			await expect.element(retry).toBeEnabled();
 			await expect
 				.element(page.getByRole("alert"))
-				.toHaveTextContent("couldn’t be saved");
+				.toMatchTextContent("couldn’t be saved");
 		});
 
 		test("ignores a slower, older save result", async () => {
@@ -678,10 +678,11 @@ describe("ComicReader", () => {
 			const firstSave = Promise.withResolvers<never>();
 			mockedSaveReadingProgress.mockReturnValueOnce(firstSave.promise);
 
-			render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
-			await expect
-				.element(page.getByRole("img", { name: "Page 1" }))
-				.toBeInTheDocument();
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			// The first (page 1) save stays pending until a newer one has settled.
+			await vi.waitFor(() => {
+				expect(mockedSaveReadingProgress).toHaveBeenCalledOnce();
+			});
 			await userEvent.keyboard("{ArrowRight}");
 			await vi.waitFor(() => {
 				expect(mockedSaveReadingProgress).toHaveBeenCalledTimes(2);
