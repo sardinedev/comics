@@ -102,3 +102,24 @@ export function browseUrl(
 	if (key !== "page") params.set("page", "1");
 	return `${pathname}?${params}`;
 }
+
+/** URL parameter for each browsing filter. */
+const FILTER_PARAMS = {
+	readingState: "state",
+	publisher: "publisher",
+	year: "year",
+} as const satisfies Record<keyof SeriesFilters, string>;
+
+export function hasActiveFilters(filters: SeriesFilters): boolean {
+	return Object.values(filters).some(Boolean);
+}
+
+/** Drops every filter and the page, keeping unrelated keys such as `q` and `sort`. */
+export function clearFiltersUrl(url: URL): string {
+	const params = new URLSearchParams(url.searchParams);
+	for (const key of [...Object.values(FILTER_PARAMS), "page"]) {
+		params.delete(key);
+	}
+	const query = params.toString();
+	return query ? `${url.pathname}?${query}` : url.pathname;
+}

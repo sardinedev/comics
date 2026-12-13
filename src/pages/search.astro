@@ -2,15 +2,17 @@
 import ActiveFilters from "@components/ActiveFilters.astro";
 import CoverGrid from "@components/CoverGrid.astro";
 import CoverLeaf from "@components/CoverLeaf/CoverLeaf.astro";
+import EmptyState from "@components/EmptyState.astro";
 import EyebrowLabel from "@components/EyebrowLabel.astro";
 import FilterControls from "@components/FilterControls.astro";
+import PageCount from "@components/PageCount.astro";
 import PageHeading from "@components/PageHeading.astro";
 import PageNavigator from "@components/PageNavigator.astro";
 import SortControls from "@components/SortControls.astro";
 import { getSeriesFilterOptions } from "@data/elastic/queries";
 import { searchSeries } from "@data/search";
 import Layout from "@layouts/Layout.astro";
-import { browseParams } from "@lib/browsing";
+import { browseParams, clearFiltersUrl, hasActiveFilters } from "@lib/browsing";
 
 const q = Astro.url.searchParams.get("q")?.trim() ?? "";
 const {
@@ -29,8 +31,9 @@ const [results, filterOptions] =
 const libraryResults = results?.library ?? { items: [], total: 0 };
 const cvResults = results?.comicvine.results ?? [];
 const page = results?.page ?? 1;
-const totalPages = results?.totalPages || 1;
+const totalPages = results?.totalPages ?? 0;
 const hasResults = libraryResults.items.length > 0 || cvResults.length > 0;
+const filtered = hasActiveFilters(filters);
 ---
 
 <Layout title={q ? `Search: ${q}` : "Search"}>
@@ -72,10 +75,10 @@ const hasResults = libraryResults.items.length > 0 || cvResults.length > 0;
 				class="mb-6 flex items-center justify-between"
 				style="anchor-name: --util-anchor"
 			>
-				<p class="text-xs text-slate-500">
-					Page <span class="font-semibold text-slate-300">{page}</span> of{" "}
-					<span class="font-semibold text-slate-300">{totalPages}</span>
-				</p>
+				<PageCount
+					currentPage={page}
+					totalPages={hasResults ? totalPages : 0}
+				/>
 				<div class="flex items-center gap-2">
 					<FilterControls filterOptions={filterOptions} />
 					<SortControls />
@@ -85,9 +88,20 @@ const hasResults = libraryResults.items.length > 0 || cvResults.length > 0;
 			<ActiveFilters defaultSortLabel="Relevance" />
 
 			{!hasResults && (
-				<p class="text-sm text-slate-500">
-					No results for <span class="text-slate-300">"{q}"</span>.
-				</p>
+				<EmptyState
+					eyebrow="No matches"
+					title={`Nothing found for “${q}”`}
+					actions={[
+						...(filtered
+							? [{ href: clearFiltersUrl(Astro.url), label: "Clear filters" }]
+							: []),
+						{ href: "/series", label: "Browse your series" },
+					]}
+				>
+					{filtered
+						? "The filters may be hiding a match. Clear them to search everything, or try a different title."
+						: "No series matched that search. Check the spelling or try a shorter title."}
+				</EmptyState>
 			)}
 
 			{libraryResults.items.length > 0 && (

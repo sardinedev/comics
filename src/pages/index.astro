@@ -1,6 +1,7 @@
 ---
 import { Image } from "astro:assets";
 import CoverLeaf from "@components/CoverLeaf/CoverLeaf.astro";
+import EmptyState from "@components/EmptyState.astro";
 import EyebrowLabel from "@components/EyebrowLabel.astro";
 import Icon from "@components/Icon/Icon.astro";
 import {
@@ -9,6 +10,7 @@ import {
 	getRecentlyAdded,
 } from "@data/elastic/queries";
 import Layout from "@layouts/Layout.astro";
+import { continueReadingHref } from "@lib/navigation";
 import { thumbHashToBase64 } from "@util/thumbHashToBase64";
 
 const [continueReading, recentlyAdded, seriesResult] = await Promise.all([
@@ -23,9 +25,10 @@ const heroSlides = await Promise.all(
 		const placeholderUrl = issue.issue_cover_thumb_hash
 			? await thumbHashToBase64(issue.issue_cover_thumb_hash)
 			: undefined;
-		return { issue, placeholderUrl };
+		return { issue, placeholderUrl, readerHref: continueReadingHref(issue) };
 	}),
 );
+const libraryIsEmpty = seriesResult.total === 0;
 ---
 
 <Layout title="Comics">
@@ -39,7 +42,7 @@ const heroSlides = await Promise.all(
 				class="hero-track flex snap-x snap-mandatory overflow-x-auto scroll-smooth motion-reduce:scroll-auto"
 				data-hero-track
 			>
-				{heroSlides.map(({ issue, placeholderUrl }, index) => (
+				{heroSlides.map(({ issue, placeholderUrl, readerHref }, index) => (
 					<div
 						class="hero-slide relative w-full flex-none snap-start overflow-hidden"
 						data-hero-slide
@@ -97,18 +100,26 @@ const heroSlides = await Promise.all(
 											class="max-w-sm text-sm leading-relaxed text-slate-400 line-clamp-3"
 										/>
 									)}
-									<div class="flex items-center gap-4">
+									<div class="flex flex-wrap items-center justify-center gap-4 sm:justify-start">
 										<a
-											href={`/comic/${issue.issue_id}`}
+											href={readerHref ?? `/comic/${issue.issue_id}`}
 											class="group flex items-center gap-2 bg-amber-500 px-6 py-3 text-sm font-bold uppercase tracking-widest text-slate-900 transition-all hover:bg-amber-400"
 										>
-											Continue Reading
+											{readerHref ? "Continue Reading" : "View Issue"}
 											<Icon
 												name="arrow-forward"
 												class="h-4 w-4 transition-transform group-hover:translate-x-1"
 												color="currentColor"
 											/>
 										</a>
+										{readerHref && (
+											<a
+												href={`/comic/${issue.issue_id}`}
+												class="inline-flex min-h-12 items-center text-xs font-bold uppercase tracking-widest text-slate-400 transition-colors hover:text-amber-500"
+											>
+												Issue details
+											</a>
+										)}
 									</div>
 								</div>
 							</div>
@@ -153,6 +164,20 @@ const heroSlides = await Promise.all(
 				</>
 			)}
 		</hero-carousel>
+	)}
+
+	{libraryIsEmpty && (
+		<EmptyState
+			eyebrow="Your library"
+			title="No comics here yet"
+			actions={[
+				{ href: "/search", label: "Search for a series" },
+				{ href: "/new", label: "This week's releases" },
+			]}
+		>
+			Search for a series and add it to your library from its page. It appears
+			here after the next library sync.
+		</EmptyState>
 	)}
 
 	<!-- Recently Added -->

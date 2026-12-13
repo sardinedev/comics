@@ -2,6 +2,8 @@ import { describe, expect, test } from "vitest";
 import {
 	browseParams,
 	browseUrl,
+	clearFiltersUrl,
+	hasActiveFilters,
 	pageWindow,
 	seriesApiParams,
 } from "./browsing";
@@ -102,5 +104,26 @@ describe("browsing pagination", () => {
 			"/series?q=A%26B&page=1&sort=date-asc&state=read&x=1&x=2&year=2012",
 		);
 		expect(url.searchParams.get("page")).toBe("3");
+	});
+});
+
+describe("no-match recovery", () => {
+	test("detects any active filter", () => {
+		expect(hasActiveFilters({})).toBe(false);
+		expect(hasActiveFilters({ publisher: "Image" })).toBe(true);
+		expect(hasActiveFilters({ year: "2012" })).toBe(true);
+		expect(hasActiveFilters({ readingState: "read" })).toBe(true);
+	});
+
+	test("clears every filter and the page but keeps the query and sort", () => {
+		const url = new URL(
+			"http://localhost/search?q=saga&publisher=Image&year=2012&state=read&sort=title-asc&page=3",
+		);
+		expect(clearFiltersUrl(url)).toBe("/search?q=saga&sort=title-asc");
+	});
+
+	test("returns the bare path when nothing else remains", () => {
+		const url = new URL("http://localhost/series?publisher=Image&page=2");
+		expect(clearFiltersUrl(url)).toBe("/series");
 	});
 });
