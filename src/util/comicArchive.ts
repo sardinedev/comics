@@ -54,11 +54,15 @@ const naturalOrder = new Intl.Collator("en", {
 	sensitivity: "base",
 });
 
+function sortPath(path: string) {
+	return path
+		.split(/[\\/]/)
+		.filter((part) => part && part !== ".")
+		.join("/");
+}
+
 function comparePaths(left: string, right: string) {
-	const order = naturalOrder.compare(
-		left.replaceAll("\\", "/"),
-		right.replaceAll("\\", "/"),
-	);
+	const order = naturalOrder.compare(sortPath(left), sortPath(right));
 	// Break ties such as 02.jpg vs 2.jpg independently of ZIP insertion order.
 	return order || (left < right ? -1 : left > right ? 1 : 0);
 }

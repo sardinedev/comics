@@ -49,22 +49,11 @@ export const GET: APIRoute = async ({ params }) => {
 		);
 	}
 
-	const format = archiveType(data);
-	if (format !== "zip") {
-		const error =
-			format === "rar"
-				? UNSUPPORTED_RAR
-				: "Unsupported archive format. Use a CBZ (ZIP) copy of this issue.";
-		return new Response(JSON.stringify({ error }), {
-			status: 415,
-			headers: { "Content-Type": "application/json" },
-		});
+	if (archiveType(data) === "rar") {
+		return Response.json({ error: UNSUPPORTED_RAR }, { status: 415 });
 	}
 	if (data.length < 4) {
-		return new Response(JSON.stringify({ error: CORRUPT_ZIP }), {
-			status: 422,
-			headers: { "Content-Type": "application/json" },
-		});
+		return Response.json({ error: CORRUPT_ZIP }, { status: 422 });
 	}
 
 	const body = new Uint8Array(data).buffer;

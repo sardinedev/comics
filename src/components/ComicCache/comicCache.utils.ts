@@ -654,7 +654,8 @@ export async function downloadIssueToCache(
 	// Validate before starting the potentially large archive transfer.
 	buildCachedMetadata(metadata, 0);
 
-	const response = await fetch(url);
+	// After offline removal, a fresh download must not reuse corrupt HTTP cache bytes.
+	const response = await fetch(url, { cache: "no-store" });
 	if (flagIfSessionExpired(response)) {
 		throw new SessionExpiredError(
 			"Your session has expired. Sign in again to download.",
