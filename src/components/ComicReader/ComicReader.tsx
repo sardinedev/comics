@@ -609,9 +609,12 @@ export function ComicReader({
 	function returnFocusAfterPointerPress(
 		event: TargetedMouseEvent<HTMLDivElement>,
 	) {
-		if (!pointerPressRef.current || !isReaderControl(event.target)) return;
+		const pointerPressed = pointerPressRef.current;
 		pointerPressRef.current = false;
-		scrollViewportRef.current?.focus({ preventScroll: true });
+		// Keyboard activation fires a click with detail 0; it keeps focus.
+		if (!pointerPressed || event.detail === 0) return;
+		if (isReaderControl(event.target))
+			scrollViewportRef.current?.focus({ preventScroll: true });
 	}
 
 	function handlePointerDown(event: TargetedPointerEvent<HTMLDivElement>) {

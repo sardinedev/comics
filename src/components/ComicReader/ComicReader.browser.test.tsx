@@ -748,6 +748,36 @@ describe("ComicReader", () => {
 			}
 		});
 
+		test("a press dragged off a control doesn't move focus on the next key activation", async () => {
+			setupHappyPath(3);
+
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await expect
+				.element(page.getByRole("img", { name: "Page 1" }))
+				.toBeInTheDocument();
+			const next = await tabUntil(
+				(element) => element.getAttribute("aria-label") === "Next page",
+			);
+
+			// A mousedown on a control whose mouseup lands elsewhere never clicks.
+			page
+				.getByRole("button", { name: "Close reader" })
+				.element()
+				.dispatchEvent(
+					new MouseEvent("mousedown", {
+						bubbles: true,
+						cancelable: true,
+						button: 0,
+					}),
+				);
+			await userEvent.keyboard("{Enter}");
+
+			await expect
+				.element(page.getByRole("img", { name: "Page 2" }))
+				.toHaveAttribute("data-current-page", "true");
+			await expect.element(next).toHaveFocus();
+		});
+
 		test("Shift+Tab back to the pages keeps hidden controls hidden", async () => {
 			setupHappyPath(3);
 
