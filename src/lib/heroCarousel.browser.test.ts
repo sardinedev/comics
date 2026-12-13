@@ -26,6 +26,44 @@ function carouselMarkup(scrollBehavior: "smooth" | "auto" = "smooth"): string {
 
 let container: HTMLElement;
 
+/** Replaces IntersectionObserver so tests deliver slide reports by hand. */
+function stubObserver(): (index: number) => void {
+	let report: (index: number) => void = () => {};
+	vi.stubGlobal(
+		"IntersectionObserver",
+		class {
+			constructor(callback: IntersectionObserverCallback) {
+				report = (index) =>
+					callback(
+						[
+							{
+								isIntersecting: true,
+								intersectionRatio: 1,
+								target: container.querySelector(
+									`[data-slide-index="${index}"]`,
+								),
+							} as unknown as IntersectionObserverEntry,
+						],
+						this as unknown as IntersectionObserver,
+					);
+			}
+			observe() {}
+			disconnect() {}
+		},
+	);
+	return (index) => report(index);
+}
+
+/** Records scroll requests without moving the track, so its position stays put. */
+function holdScroll() {
+	return vi.spyOn(trackOf(), "scrollTo").mockImplementation(() => {});
+}
+
+function slideOffset(index: number): number | undefined {
+	return container.querySelector<HTMLElement>(`[data-slide-index="${index}"]`)
+		?.offsetLeft;
+}
+
 /** Replaces the page content the way a ClientRouter swap does. */
 function navigate(markup: string) {
 	container.innerHTML = markup;
@@ -97,46 +135,49 @@ describe("hero carousel lifecycle", () => {
 	});
 
 	test("slides passed mid-scroll do not reset where the next click goes", () => {
-		// Deliver observer entries by hand so the mid-scroll report is deterministic.
-		let report: (index: number) => void = () => {};
-		vi.stubGlobal(
-			"IntersectionObserver",
-			class {
-				constructor(callback: IntersectionObserverCallback) {
-					report = (index) =>
-						callback(
-							[
-								{
-									isIntersecting: true,
-									intersectionRatio: 1,
-									target: container.querySelector(
-										`[data-slide-index="${index}"]`,
-									),
-								} as unknown as IntersectionObserverEntry,
-							],
-							this as unknown as IntersectionObserver,
-						);
-				}
-				observe() {}
-				disconnect() {}
-			},
-		);
+		const report = stubObserver();
 		navigate(carouselMarkup());
-		const scrollTo = vi.spyOn(trackOf(), "scrollTo");
+		const scrollTo = holdScroll();
 
 		button("Go to slide 3").click();
 		report(1); // the smooth scroll to slide 3 passes slide 2
 		expect(activeDot()).toBe("2");
 
 		button("Previous slide").click();
-		expect(scrollTo).toHaveBeenLastCalledWith({
-			left: container.querySelector<HTMLElement>('[data-slide-index="1"]')
-				?.offsetLeft,
-		});
+		expect(scrollTo).toHaveBeenLastCalledWith({ left: slideOffset(1) });
 
 		report(1); // arriving at the target hands control back to the observer
 		report(0); // a later swipe is tracked again
 		expect(activeDot()).toBe("0");
+	});
+
+	test("re-clicking the slide being scrolled to keeps it as the target", () => {
+		const report = stubObserver();
+		navigate(carouselMarkup());
+		const scrollTo = holdScroll();
+
+		button("Go to slide 3").click();
+		button("Go to slide 3").click();
+		report(1);
+		expect(activeDot()).toBe("2");
+
+		button("Previous slide").click();
+		expect(scrollTo).toHaveBeenLastCalledWith({ left: slideOffset(1) });
+	});
+
+	test("an interrupted scroll re-syncs the active slide from the track", () => {
+		stubObserver();
+		navigate(carouselMarkup());
+		const scrollTo = holdScroll();
+
+		button("Go to slide 3").click();
+		expect(activeDot()).toBe("2");
+		// The user grabs the track before it moves past the first slide.
+		trackOf().dispatchEvent(new Event("pointerdown"));
+		expect(activeDot()).toBe("0");
+
+		button("Next slide").click();
+		expect(scrollTo).toHaveBeenLastCalledWith({ left: slideOffset(1) });
 	});
 
 	test("repeated navigation does not stack handlers or observers", () => {

@@ -47,16 +47,29 @@ function initHeroCarousel(root: HTMLElement): () => void {
 	const scrollToSlide = (index: number) => {
 		const slide = slides[index];
 		if (!slide) return;
-		pending = index === current ? null : index;
+		// Re-clicking the slide already being scrolled to keeps that target.
+		if (index !== current || pending !== null) pending = index;
 		setActive(index);
 		track.scrollTo({ left: slide.offsetLeft });
 	};
-	// A finished or user-interrupted scroll hands control back to the observer.
+	const nearestSlide = () => {
+		let nearest = 0;
+		slides.forEach((slide, index) => {
+			const distance = Math.abs(slide.offsetLeft - track.scrollLeft);
+			if (distance < Math.abs(slides[nearest].offsetLeft - track.scrollLeft)) {
+				nearest = index;
+			}
+		});
+		return nearest;
+	};
+	// A finished or user-interrupted scroll hands control back to the observer,
+	// re-syncing from the track position in case no threshold was crossed.
 	for (const type of ["scrollend", "pointerdown", "wheel"]) {
 		track.addEventListener(
 			type,
 			() => {
 				pending = null;
+				setActive(nearestSlide());
 			},
 			{ signal, passive: true },
 		);
