@@ -115,6 +115,14 @@ async function isWriteBlocked(index: string): Promise<boolean> {
  *   a write block this call added: it is lifted if the source is still a
  *   physical index, which means the swap has not committed.
  *
+ * Concurrency:
+ * Each run first takes a per-name lock (document `comics_migration_locks/_doc/
+ * <oldIndex>`, created atomically). A second run fails fast while the lock
+ * is held, and the lock is released when the run ends, success or failure.
+ * A crash can leave a stale lock; the error says how to inspect and delete
+ * it. The lock only serializes migrations: app and sync writers must still
+ * be stopped (see "Writes during migration").
+ *
  * @param oldIndex - The public index name or alias to reindex from
  * @param options - Reindex configuration options
  *
@@ -131,9 +139,82 @@ export async function elasticReindex(
 	oldIndex: string,
 	options: ElasticReindexOptions,
 ) {
-	const { mappings, suffix, settings, keepOldIndex = false } = options;
-	const timestampMs = Date.now();
-	const indexSuffix = suffix ?? timestampMs.toString();
+	const indexSuffix = options.suffix ?? Date.now().toString();
+	const keepOldIndex = options.keepOldIndex ?? false;
+	await acquireMigrationLock(oldIndex, indexSuffix, keepOldIndex);
+	try {
+		await reindexUnderLock(oldIndex, {
+			...options,
+			suffix: indexSuffix,
+			keepOldIndex,
+		});
+	} finally {
+		await releaseMigrationLock(oldIndex);
+	}
+}
+
+/** One lock document per public name; see {@link acquireMigrationLock}. */
+const MIGRATION_LOCK_INDEX = "comics_migration_locks";
+
+/**
+ * Serializes migrations of one public name. Creating a document with
+ * `op_type: create` is atomic, so exactly one concurrent run can hold the
+ * lock; any other fails before it touches an index. This closes every
+ * overlap race between runs (stale alias removals, one run deleting
+ * another's backup, an alias left on two indices).
+ */
+async function acquireMigrationLock(
+	name: string,
+	suffix: string,
+	keepOldIndex: boolean,
+) {
+	try {
+		// No client retries: a retry after a create that succeeded but lost its
+		// response would hit our own lock and report it as someone else's.
+		await elastic.create(
+			{
+				index: MIGRATION_LOCK_INDEX,
+				id: name,
+				document: {
+					started_at: new Date().toISOString(),
+					suffix,
+					keep_old_index: keepOldIndex,
+				},
+			},
+			{ maxRetries: 0 },
+		);
+	} catch (error) {
+		const where = `${MIGRATION_LOCK_INDEX}/_doc/${name}`;
+		if (elasticErrorStatus(error) === 409) {
+			throw new Error(
+				`Another migration of ${name} is in progress, or a crashed run left a stale lock. ` +
+					`Inspect it with GET ${where}; if no migration is running, delete it with DELETE ${where} and retry.`,
+			);
+		}
+		console.warn(
+			`Could not confirm the migration lock for ${name}; if GET ${where} shows this run's suffix (${suffix}), delete it before retrying.`,
+		);
+		throw error;
+	}
+}
+
+/** Releases the lock without masking the migration's own outcome. */
+async function releaseMigrationLock(name: string) {
+	try {
+		await elastic.delete({ index: MIGRATION_LOCK_INDEX, id: name });
+	} catch (error) {
+		console.error(
+			`Failed to release the migration lock; delete it manually with DELETE ${MIGRATION_LOCK_INDEX}/_doc/${name}:`,
+			error,
+		);
+	}
+}
+
+async function reindexUnderLock(
+	oldIndex: string,
+	options: ElasticReindexOptions & { suffix: string; keepOldIndex: boolean },
+) {
+	const { mappings, settings, keepOldIndex, suffix: indexSuffix } = options;
 	const newIndex = `${oldIndex}_${indexSuffix}`;
 	const backupName = `${oldIndex}_old_${indexSuffix}`;
 

@@ -25,6 +25,9 @@ const elasticState = {
 	},
 	reindex: vi.fn(),
 	cluster: { health: vi.fn() },
+	// Document-level create/delete: the migration lock
+	create: vi.fn(),
+	delete: vi.fn(),
 };
 
 // Mock the @elastic/elasticsearch Client
@@ -37,6 +40,8 @@ vi.mock("@elastic/elasticsearch", () => {
 			indices = elasticState.indices;
 			cluster = elasticState.cluster;
 			reindex = (...args: unknown[]) => elasticState.reindex(...args);
+			create = (...args: unknown[]) => elasticState.create(...args);
+			delete = (...args: unknown[]) => elasticState.delete(...args);
 		},
 	};
 });
@@ -92,6 +97,113 @@ describe("elasticReindex", () => {
 			acknowledged: true,
 		});
 		elasticState.indices.putAlias.mockResolvedValue({ acknowledged: true });
+		elasticState.create.mockResolvedValue({ result: "created" });
+		elasticState.delete.mockResolvedValue({ result: "deleted" });
+	});
+
+	describe("migration lock", () => {
+		const lockDoc = { index: "comics_migration_locks", id: "old-index" };
+
+		it("should take the lock before touching any index and release it on success", async () => {
+			await reindex.elasticReindex("old-index", {
+				mappings: testMappings,
+				suffix: "v2",
+				keepOldIndex: true,
+			});
+
+			expect(elasticState.create).toHaveBeenCalledWith(
+				{
+					...lockDoc,
+					document: {
+						started_at: expect.any(String),
+						suffix: "v2",
+						keep_old_index: true,
+					},
+				},
+				{ maxRetries: 0 },
+			);
+			expect(elasticState.create.mock.invocationCallOrder[0]).toBeLessThan(
+				elasticState.indices.resolveIndex.mock.invocationCallOrder[0],
+			);
+			expect(elasticState.delete).toHaveBeenCalledWith(lockDoc);
+			expect(elasticState.delete.mock.invocationCallOrder[0]).toBeGreaterThan(
+				elasticState.indices.updateAliases.mock.invocationCallOrder[0],
+			);
+		});
+
+		it("should fail fast without touching indices when the lock is held", async () => {
+			elasticState.create.mockRejectedValue(
+				responseError(409, "version_conflict_engine_exception"),
+			);
+
+			await expect(
+				reindex.elasticReindex("old-index", {
+					mappings: testMappings,
+					suffix: "v2",
+				}),
+			).rejects.toThrow(
+				/Another migration of old-index is in progress, or a crashed run left a stale lock.*DELETE comics_migration_locks\/_doc\/old-index/,
+			);
+
+			expect(elasticState.indices.resolveIndex).not.toHaveBeenCalled();
+			expect(elasticState.indices.create).not.toHaveBeenCalled();
+			// Never release a lock another run holds.
+			expect(elasticState.delete).not.toHaveBeenCalled();
+		});
+
+		it("should not release a lock it could not confirm", async () => {
+			elasticState.create.mockRejectedValue(new Error("Request timed out"));
+
+			await expect(
+				reindex.elasticReindex("old-index", {
+					mappings: testMappings,
+					suffix: "v2",
+				}),
+			).rejects.toThrow("Request timed out");
+
+			expect(elasticState.indices.resolveIndex).not.toHaveBeenCalled();
+			expect(elasticState.delete).not.toHaveBeenCalled();
+			expect(warn).toHaveBeenCalledWith(
+				expect.stringContaining("Could not confirm the migration lock"),
+			);
+		});
+
+		it("should release the lock when the migration fails", async () => {
+			elasticState.reindex.mockRejectedValue(new Error("Reindex failed"));
+
+			await expect(
+				reindex.elasticReindex("old-index", {
+					mappings: testMappings,
+					suffix: "v2",
+				}),
+			).rejects.toThrow("Reindex failed");
+
+			expect(elasticState.delete).toHaveBeenCalledWith(lockDoc);
+		});
+
+		it("should not let a release failure mask the migration error", async () => {
+			elasticState.reindex.mockRejectedValue(new Error("Reindex failed"));
+			elasticState.delete.mockRejectedValue(new Error("release failed"));
+
+			await expect(
+				reindex.elasticReindex("old-index", {
+					mappings: testMappings,
+					suffix: "v2",
+				}),
+			).rejects.toThrow("Reindex failed");
+		});
+
+		it("should not fail a successful migration when release fails", async () => {
+			elasticState.delete.mockRejectedValue(new Error("release failed"));
+
+			await expect(
+				reindex.elasticReindex("old-index", {
+					mappings: testMappings,
+					suffix: "v2",
+				}),
+			).resolves.toBeUndefined();
+			expect(elasticState.indices.updateAliases).toHaveBeenCalled();
+		});
 	});
 
 	it("should successfully reindex with default timestamp suffix", async () => {

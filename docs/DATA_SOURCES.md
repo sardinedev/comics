@@ -121,6 +121,28 @@ Breaking mapping changes go through `elasticReindex(name, { mappings, suffix, ke
 - To restore from a clone backup, remove its write block first
   (`PUT ${name}_old_${suffix}/_settings {"index.blocks.write": false}`).
 
+**One migration at a time (migration lock)**
+
+Each run first creates the document `comics_migration_locks/_doc/<name>` with `op_type: create`.
+The document records `started_at`, `suffix` and `keep_old_index`. Elasticsearch creates it
+atomically, so a second migration of the same name fails before touching any index. That closes
+every overlap race between runs, for example one run deleting another's backup or leaving the
+public alias on two indices. The lock is released when the run finishes, whether it succeeded or
+failed.
+
+If a run crashed, the lock stays behind and later runs report that a migration is in progress
+or that a stale lock was left:
+
+1. Confirm that no migration is running.
+2. Inspect the lock: `GET comics_migration_locks/_doc/<name>`. `started_at` and `suffix` identify
+   the run.
+3. Check that run's leftovers: `${name}_${suffix}`, `${name}_old_${suffix}`, and any write block on
+   `name`.
+4. Remove the lock: `DELETE comics_migration_locks/_doc/<name>`.
+
+The lock only serializes migrations. It does not stop the app or sync jobs from writing, so the
+quiescence rules below still apply.
+
 **Write quiescence and catch-up (required)**
 
 The copy is a point-in-time snapshot. Writes made to `name` after the copy starts and before the
