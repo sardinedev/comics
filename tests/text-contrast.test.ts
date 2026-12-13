@@ -157,12 +157,38 @@ describe("home hero cover-art wash", () => {
 		expect(design).toMatch(new RegExp(`^hero-art-wash: ${opacity}$`, "m"));
 	});
 
-	test.each(["primary", "text-secondary"])(
-		"%s text stays readable over a white cover",
-		(role) => {
-			expect(
-				contrast(token(role), washOverWhite(opacity)),
-			).toBeGreaterThanOrEqual(4.5);
-		},
-	);
+	test("every hero text color stays readable over a white cover", () => {
+		const colors: Record<string, string> = {
+			white: "#FFFFFF",
+			"amber-500": "#F59E0B",
+			...Object.fromEntries(
+				Object.entries(SLATE).map(([shade, hex]) => [`slate-${shade}`, hex]),
+			),
+		};
+		const hero = home.slice(
+			home.indexOf("data-hero-track"),
+			home.indexOf("hero-nav"),
+		);
+		const eyebrow = readFileSync(
+			join(root, "src/components/EyebrowLabel.astro"),
+			"utf8",
+		);
+		// The hero's eyebrow label renders EyebrowLabel's markup.
+		const markup = hero.includes("<EyebrowLabel") ? hero + eyebrow : hero;
+		const wash = washOverWhite(opacity);
+		const failures: string[] = [];
+		for (const match of markup.matchAll(
+			/(?<![\w:-])text-(white|amber-500|slate-\d{3})\b/g,
+		)) {
+			const classes = classString(markup, match.index);
+			// Text on a solid fill (the amber button) doesn't sit on the wash.
+			if (OWN_BACKGROUND.test(classes) || /(?<![\w:-])bg-amber-/.test(classes))
+				continue;
+			const minimum = LARGE_TEXT.test(classes) ? 3 : 4.5;
+			const ratio = contrast(colors[match[1]], wash);
+			if (ratio < minimum)
+				failures.push(`${match[0]} ${ratio.toFixed(2)}:1 < ${minimum}:1`);
+		}
+		expect(failures).toEqual([]);
+	});
 });
