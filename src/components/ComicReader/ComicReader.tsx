@@ -141,6 +141,8 @@ export function ComicReader({
 	const scrollRafRef = useRef<number | null>(null);
 	const suppressClickRef = useRef(false);
 	const suppressClickTimeoutRef = useRef<number | null>(null);
+	/** A pointer press on a reader control is waiting for its click. */
+	const pointerPressRef = useRef(false);
 
 	/** A dismissed notice stays hidden until the save outcome changes. */
 	function setProgressSaveState(state: ProgressSaveState) {
@@ -587,13 +589,29 @@ export function ComicReader({
 		if (viewport.matches(":focus-visible")) showUI.value = true;
 	}
 
+	function isReaderControl(target: EventTarget | null) {
+		return target instanceof Element && !!target.closest("button, a");
+	}
+
 	/**
-	 * Pressing a reader control with a pointer doesn't move focus to it, so
-	 * Space keeps turning pages and a hidden HUD bar can't stay revealed.
+	 * A pointer press on a reader control doesn't focus it (a focus-revealed
+	 * HUD bar stays put until the click lands). Once that click has run, focus
+	 * returns to the pages so Space keeps turning pages, not re-pressing a
+	 * control that held focus before.
 	 */
-	function keepPointerFocusOnPages(event: TargetedMouseEvent<HTMLDivElement>) {
-		if (event.target instanceof Element && event.target.closest("button, a"))
-			event.preventDefault();
+	function holdFocusDuringPointerPress(
+		event: TargetedMouseEvent<HTMLDivElement>,
+	) {
+		pointerPressRef.current = isReaderControl(event.target);
+		if (pointerPressRef.current) event.preventDefault();
+	}
+
+	function returnFocusAfterPointerPress(
+		event: TargetedMouseEvent<HTMLDivElement>,
+	) {
+		if (!pointerPressRef.current || !isReaderControl(event.target)) return;
+		pointerPressRef.current = false;
+		scrollViewportRef.current?.focus({ preventScroll: true });
 	}
 
 	function handlePointerDown(event: TargetedPointerEvent<HTMLDivElement>) {
@@ -755,9 +773,11 @@ export function ComicReader({
 
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: delegated focus handling for the reader's own buttons; it has no action of its own.
+		// biome-ignore lint/a11y/useKeyWithClickEvents: keyboard activation keeps focus on the control by design, so there is no key equivalent.
 		<div
 			class="relative h-dvh w-dvw select-none bg-black"
-			onMouseDown={keepPointerFocusOnPages}
+			onMouseDown={holdFocusDuringPointerPress}
+			onClick={returnFocusAfterPointerPress}
 		>
 			<div
 				ref={scrollViewportRef}

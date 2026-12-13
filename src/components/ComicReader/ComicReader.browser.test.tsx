@@ -715,6 +715,39 @@ describe("ComicReader", () => {
 				.toHaveAttribute("data-current-page", "true");
 		});
 
+		test("clicking a control after keyboard focus hands Space back to the pages", async () => {
+			setupHappyPath(3);
+			const requestFullscreen = vi.fn(async () => undefined);
+			Object.defineProperty(document.documentElement, "requestFullscreen", {
+				configurable: true,
+				value: requestFullscreen,
+			});
+
+			try {
+				await render(<ComicReader issueId={ISSUE_ID} initialPage={3} />);
+				await expect
+					.element(page.getByRole("img", { name: "Page 3" }))
+					.toBeInTheDocument();
+				await tabUntil(
+					(element) =>
+						element.getAttribute("aria-label") === "Enter fullscreen",
+				);
+
+				await page.getByRole("button", { name: "Previous page" }).click();
+				await expect
+					.element(page.getByRole("img", { name: "Page 2" }))
+					.toHaveAttribute("data-current-page", "true");
+
+				await userEvent.keyboard(" ");
+				await expect
+					.element(page.getByRole("img", { name: "Page 3" }))
+					.toHaveAttribute("data-current-page", "true");
+				expect(requestFullscreen).not.toHaveBeenCalled();
+			} finally {
+				Reflect.deleteProperty(document.documentElement, "requestFullscreen");
+			}
+		});
+
 		test("Shift+Tab back to the pages keeps hidden controls hidden", async () => {
 			setupHappyPath(3);
 
