@@ -6,12 +6,16 @@ import {
 import { syncPendingProgress } from "@lib/offline/progress-sync";
 import { requestPersistentStorage } from "@lib/offline/storage";
 import { $offline } from "@stores/offline.store";
-import { shouldActivateWaitingWorker } from "./lifecycle";
+import {
+	type OfflineShellStatus,
+	shouldActivateWaitingWorker,
+} from "./lifecycle";
 
 const UPDATE_PENDING_KEY = "comics-pwa:update-pending";
 const MESSAGE_TIMEOUT_MS = 30_000;
 let registration: ServiceWorkerRegistration | null = null;
 let started = false;
+let warming: Promise<void> | null = null;
 
 interface WorkerReply {
 	ok?: boolean;
@@ -20,8 +24,8 @@ interface WorkerReply {
 	version?: string;
 }
 
-function setShellReady(ready: boolean): void {
-	$offline.setKey("shellReady", ready);
+function setShellStatus(status: OfflineShellStatus): void {
+	$offline.setKey("shellStatus", status);
 }
 
 function setOnline(): void {
@@ -54,31 +58,47 @@ function sendMessage(
 	});
 }
 
-async function refreshReadiness(): Promise<void> {
+/** Asks the worker to verify the saved shell, including every island chunk. */
+async function isShellVerified(): Promise<boolean> {
 	const worker = registration ? workerFor(registration) : null;
-	if (!worker) return;
+	if (!worker) return false;
 	try {
 		const result = await sendMessage(worker, { type: "GET_OFFLINE_STATUS" });
-		setShellReady(result.type === "OFFLINE_STATUS" && result.ready === true);
+		return result.type === "OFFLINE_STATUS" && result.ready === true;
 	} catch {
-		setShellReady(false);
+		return false;
 	}
 }
 
-async function warmOfflineShell(): Promise<void> {
-	const worker = registration ? workerFor(registration) : null;
-	if (!worker || !navigator.onLine) return;
-
+/** The worker replies ok when the essential shell is complete afterwards. */
+async function attemptWarmUp(worker: ServiceWorker): Promise<void> {
+	let ready = false;
 	try {
 		const result = await sendMessage(worker, { type: "WARM_OFFLINE" });
-		if (result.type === "WARM_RESULT" && result.ok === true) {
-			setShellReady(true);
-			return;
-		}
-	} catch {
-		// Fall back to asking whether an earlier warm-up already finished.
+		ready = result.type === "WARM_RESULT" && result.ok === true;
+	} catch (error) {
+		console.warn("[pwa] Offline warm-up did not finish", error);
+		// The reply timed out; an earlier complete copy may still be saved.
+		ready = await isShellVerified();
 	}
-	await refreshReadiness();
+	setShellStatus(ready ? "ready" : "failed");
+}
+
+function warmOfflineShell(): Promise<void> {
+	if (!registration || !navigator.onLine) return Promise.resolve();
+	const worker = workerFor(registration);
+	if (!worker) {
+		setShellStatus("failed");
+		return Promise.resolve();
+	}
+	if (!warming) {
+		// A background re-warm keeps an earlier Ready; only a failure clears.
+		if ($offline.get().shellStatus === "failed") setShellStatus("preparing");
+		warming = attemptWarmUp(worker).finally(() => {
+			warming = null;
+		});
+	}
+	return warming;
 }
 
 function observeUpdates(
@@ -144,7 +164,7 @@ function bindLogoutPurge(): void {
 
 /** Logout-only purge of every downloaded comic, saved progress and cached page. */
 export async function purgeOfflineContent(): Promise<void> {
-	setShellReady(false);
+	setShellStatus("preparing");
 	await clearOfflineData();
 }
 
@@ -170,9 +190,12 @@ export async function initialisePwa(): Promise<void> {
 	);
 
 	if (!("serviceWorker" in navigator)) return;
-	const updateWasPendingAtLaunch =
-		localStorage.getItem(UPDATE_PENDING_KEY) === "true";
+	await registerWorker(localStorage.getItem(UPDATE_PENDING_KEY) === "true");
+}
 
+async function registerWorker(
+	updateWasPendingAtLaunch: boolean,
+): Promise<void> {
 	try {
 		const registered = await navigator.serviceWorker.register("/sw.js", {
 			scope: "/",
@@ -185,10 +208,17 @@ export async function initialisePwa(): Promise<void> {
 		);
 
 		await navigator.serviceWorker.ready;
-		await refreshReadiness();
+		if (await isShellVerified()) setShellStatus("ready");
 		if (navigator.onLine) await warmOfflineShell();
 	} catch (error) {
 		console.warn("[pwa] Service worker registration failed", error);
-		setShellReady(false);
+		setShellStatus("failed");
 	}
+}
+
+/** Retries a failed preparation from the header's Retry control. */
+export async function retryOfflinePreparation(): Promise<void> {
+	if (registration) return warmOfflineShell();
+	setShellStatus("preparing");
+	await registerWorker(false);
 }

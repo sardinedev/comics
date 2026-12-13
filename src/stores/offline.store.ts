@@ -1,11 +1,15 @@
 import { isConfirmedAuthInvalidResponse } from "@lib/offline/auth-response";
+import type { OfflineShellStatus } from "@lib/pwa/lifecycle";
 import { computed, map } from "nanostores";
 
 export type OfflineState = {
 	/** Browser connectivity, updated by the PWA client's online/offline listeners. */
 	online: boolean;
-	/** Whether the service worker reports the offline shell as cached. */
-	shellReady: boolean;
+	/**
+	 * Whether the pages and assets needed to read downloads offline are saved.
+	 * `ready` is only set once the service worker verifies them.
+	 */
+	shellStatus: OfflineShellStatus;
 	/** Local reading progress waiting to reach the server. */
 	pendingProgress: number;
 	/** Local reading progress the server rejected; discard it on /cache. */
@@ -20,7 +24,7 @@ export type OfflineState = {
 
 export const $offline = map<OfflineState>({
 	online: globalThis.navigator?.onLine ?? true,
-	shellReady: false,
+	shellStatus: "preparing",
 	pendingProgress: 0,
 	failedProgress: 0,
 	authRequired: false,
