@@ -251,6 +251,14 @@ describe("Mylar JSON requests", () => {
 });
 
 describe("Mylar file requests", () => {
+	test("preserves RAR bytes so callers can explain the unsupported format", async () => {
+		const archive = Uint8Array.of(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0);
+		fetchMock.mockResolvedValue(new Response(archive));
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		await expect(mylarDownloadIssue("issue-1")).resolves.toEqual(archive);
+	});
+
 	test("preserves valid archive bytes", async () => {
 		const archive = new Uint8Array([0x50, 0x4b]);
 		fetchMock.mockResolvedValue(new Response(archive));

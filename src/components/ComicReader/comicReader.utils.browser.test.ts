@@ -60,6 +60,43 @@ describe("getMimeType", () => {
 });
 
 describe("extractPages", () => {
+	test("orders page bytes naturally across nested folders, mixed case and padding", async () => {
+		const cbz = buildCbz({
+			"Part10/001.png": Uint8Array.of(4),
+			"./Part2/./10.JPG": Uint8Array.of(3),
+			"part2/2.Jpeg": Uint8Array.of(2),
+			"Part2/001.webp": Uint8Array.of(1),
+			"1/__MACOSX/preview.jpg": PNG_BYTES,
+			"1/.thumbnails/preview.jpg": PNG_BYTES,
+			"1\\._001.JPG": PNG_BYTES,
+		});
+
+		const urls = await extractPages(cbz);
+		try {
+			const pages = await Promise.all(
+				urls.map(async (url) => {
+					const response = await fetch(url);
+					return new Uint8Array(await response.arrayBuffer())[0];
+				}),
+			);
+			expect(pages).toEqual([1, 2, 3, 4]);
+		} finally {
+			urls.forEach(URL.revokeObjectURL);
+		}
+	});
+
+	test("explains how to replace an unsupported cached RAR", async () => {
+		const rar = Uint8Array.of(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0);
+		await expect(extractPages(rar)).rejects.toThrow(
+			/CBR.*RAR.*CBZ.*ZIP.*delete.*Downloads.*download.*again/i,
+		);
+	});
+
+	test("identifies a broken ZIP as corrupt", async () => {
+		const zip = Uint8Array.of(0x50, 0x4b, 0x03, 0x04);
+		await expect(extractPages(zip)).rejects.toThrow(/CBZ.*corrupt/i);
+	});
+
 	test("returns blob URLs sorted by filename", async () => {
 		const cbz = buildCbz({
 			"002.png": PNG_BYTES,
@@ -153,7 +190,9 @@ describe("downloadCbz", () => {
 		);
 
 		expect(out).toEqual(cbz);
-		expect(fetchSpy).toHaveBeenCalledTimes(1);
+		expect(fetchSpy).toHaveBeenCalledWith(`/api/comic/${issueId}/download`, {
+			cache: "no-store",
+		});
 		expect(progress.at(-1)).toBeCloseTo(1, 5);
 
 		// Second call should hit the cache (no new fetch) and jump to 100%.
