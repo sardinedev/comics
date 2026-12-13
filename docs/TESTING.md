@@ -52,7 +52,10 @@ The browser project needs Playwright's Chromium. Install it once with
 | `browser` | Chromium (headless) | `{src,tests}/**/*.browser.test.{ts,tsx}` |
 
 `*.browser.test.*` files are excluded from the `node` project, so they run only in the browser
-project. Files outside `src/` and `tests/`, and other extensions (such as a non-browser
+project. The browser project runs the Tailwind Vite plugin, so a browser test can
+`import "../../styles/global.css"` (relative to its folder) and assert real computed styles such as
+focus rings, opacity or layout. `ComicReader.browser.test.tsx` does this and uses `page.viewport()` to
+check mobile and desktop sizes. Files outside `src/` and `tests/`, and other extensions (such as a non-browser
 `*.test.tsx`), are not discovered.
 
 ## Test organization
