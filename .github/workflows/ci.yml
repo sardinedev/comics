@@ -64,7 +64,7 @@ jobs:
       - name: Type check
         run: npm run type:check
 
-      # Needs no app secrets, but needs network access to fonts.googleapis.com and
-      # fonts.gstatic.com: the build fails if a configured font can't be fetched.
+      # Needs no app secrets, but needs network access to fonts.google.com,
+      # fonts.googleapis.com and fonts.gstatic.com: the build fails if a configured font can't be fetched.
       - name: Build
         run: npm run build

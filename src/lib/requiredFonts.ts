@@ -49,7 +49,7 @@ export function requiredFonts() {
 				if (missing.length > 0) {
 					throw new Error(
 						`No font files were resolved for ${missing.join(", ")}. ` +
-							"The build downloads fonts from fonts.googleapis.com and fonts.gstatic.com; " +
+							"The build downloads fonts from fonts.google.com, fonts.googleapis.com and fonts.gstatic.com; " +
 							"check network access (see the [assets] warnings above).",
 					);
 				}
