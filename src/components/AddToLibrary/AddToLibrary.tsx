@@ -130,6 +130,8 @@ export function AddToLibrary({ seriesId, inMylar = false }: AddToLibraryProps) {
 							{" "}
 							<a
 								href={location.pathname + location.search}
+								// Astro's ClientRouter would treat this as a same-page swap.
+								data-astro-reload
 								class="underline transition-colors hover:text-amber-400"
 							>
 								Reload to browse it

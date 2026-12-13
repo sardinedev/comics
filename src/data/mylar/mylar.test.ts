@@ -187,7 +187,7 @@ describe("Mylar JSON requests", () => {
 
 	test.each([
 		{
-			data: { comic: [{ id: "series-1" }], issues: [{ id: "1" }] },
+			data: { comic: [{ id: "series-1" }], issues: [{ id: "1", number: "1" }] },
 			tracked: true,
 		},
 		{ data: { comic: [{ id: "series-1" }], issues: [] }, tracked: false },
@@ -207,6 +207,10 @@ describe("Mylar JSON requests", () => {
 	test.each([
 		{ success: false, error: "Missing parameter: id" },
 		{ success: true, data: { comic: [{ id: "other" }], issues: [] } },
+		{
+			success: true,
+			data: { comic: [{ id: "series-1" }], issues: [{ id: "1", number: " " }] },
+		},
 		{ success: true, data: "Unexpected response" },
 	])("rejects an unrecognized tracking lookup: %j", async (body) => {
 		fetchMock.mockResolvedValue(Response.json(body));

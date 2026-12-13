@@ -185,12 +185,21 @@ export function mylarGetAllSeries() {
 	return requestData("getIndex", hasRecordIds);
 }
 
+/** The `getComic` payload the sync can index: every issue has a number. */
+function isComicWithIssues(
+	data: unknown,
+	id: string,
+): data is MylarComicWithIssues {
+	return (
+		isRequestedComic(data, id) &&
+		data.issues.every((issue) => isNonBlank(issue.number))
+	);
+}
+
 export function mylarGetSeries(id: string) {
 	return requestData<MylarComicWithIssues>(
 		"getComic",
-		(data): data is MylarComicWithIssues =>
-			isRequestedComic(data, id) &&
-			data.issues.every((issue) => isNonBlank(issue.number)),
+		(data): data is MylarComicWithIssues => isComicWithIssues(data, id),
 		{ id },
 	);
 }
@@ -210,11 +219,12 @@ export async function mylarHasSeriesIssues(
 ): Promise<boolean> {
 	const { data } = await requestData(
 		"getComic",
-		(data): data is unknown => isRequestedComic(data, id) || isEmptyComic(data),
+		(data): data is unknown =>
+			isComicWithIssues(data, id) || isEmptyComic(data),
 		{ id },
 		timeoutMs,
 	);
-	return isRequestedComic(data, id) && data.issues.length > 0;
+	return isComicWithIssues(data, id) && data.issues.length > 0;
 }
 
 export function mylarGetUpcoming() {

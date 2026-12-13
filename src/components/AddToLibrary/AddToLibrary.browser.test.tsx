@@ -117,6 +117,9 @@ describe("AddToLibrary", () => {
 		await expect
 			.element(page.getByRole("link", { name: "Reload to browse it" }))
 			.toHaveAttribute("href", location.pathname + location.search);
+		await expect
+			.element(page.getByRole("link", { name: "Reload to browse it" }))
+			.toHaveAttribute("data-astro-reload");
 		expect(mockedIndexed).toHaveBeenCalledTimes(2);
 		expect(mockedAdd).toHaveBeenCalledTimes(1);
 	});
