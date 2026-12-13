@@ -33,6 +33,10 @@ All commands are run from the root of the project:
 | `npm run type:check` | Run Astro type checking                |
 | `npx vitest run`     | Run tests                              |
 
+`npm run build` needs no app secrets, but it downloads the Google Fonts configured in
+`astro.config.mjs` from `fonts.googleapis.com` and `fonts.gstatic.com`. If a family can't be
+fetched, the build fails (see `src/lib/requiredFonts.ts`) instead of shipping fallback fonts.
+
 ## Project Structure
 
 ```text

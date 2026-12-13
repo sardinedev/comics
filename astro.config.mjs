@@ -1,21 +1,25 @@
 import node from "@astrojs/node";
 import preact from "@astrojs/preact";
+import { requiredFonts } from "@lib/requiredFonts";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig, fontProviders } from "astro/config";
+
+// Fail the build instead of shipping fallback fonts when Google Fonts is unreachable.
+const fonts = requiredFonts();
 
 // https://astro.build/config
 export default defineConfig({
 	site: "https://comics.marabyte.com",
 	fonts: [
 		{
-			provider: fontProviders.google(),
+			provider: fonts.track(fontProviders.google()),
 			name: "Newsreader",
 			cssVariable: "--font-newsreader",
 			weights: [700],
 			styles: ["normal"],
 		},
 		{
-			provider: fontProviders.google(),
+			provider: fonts.track(fontProviders.google()),
 			name: "Inter",
 			cssVariable: "--font-inter",
 			weights: [400, 700],
@@ -24,7 +28,7 @@ export default defineConfig({
 	],
 
 	output: "server",
-	integrations: [preact()],
+	integrations: [preact(), fonts.integration],
 
 	adapter: node({
 		mode: "standalone",
