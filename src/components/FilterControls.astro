@@ -1,5 +1,6 @@
 ---
 import Icon from "@components/Icon/Icon.astro";
+import UtilityPopover from "@components/UtilityPopover.astro";
 
 import { browseParams, browseUrl } from "@lib/browsing";
 
@@ -14,13 +15,50 @@ const { publisher, year, readingState } = browseParams(
 	Astro.url.searchParams,
 ).filters;
 const activeCount = [publisher, year, readingState].filter(Boolean).length;
+
+type Section = {
+	param: string;
+	label: string;
+	current: string | undefined;
+	options: [value: string, label: string][];
+};
+
+const all = (values: string[]) =>
+	[["", "All"], ...values.map((v) => [v, v])] as Section["options"];
+
+// Sections with only the "All" option (no publishers or years) are hidden.
+const sections = [
+	showReadingState && {
+		param: "state",
+		label: "Reading State",
+		current: readingState,
+		options: [
+			["", "All"],
+			["unread", "Unread"],
+			["reading", "Reading"],
+			["read", "Read"],
+		],
+	},
+	{
+		param: "publisher",
+		label: "Publisher",
+		current: publisher,
+		options: all(filterOptions.publishers),
+	},
+	{
+		param: "year",
+		label: "Year",
+		current: year,
+		options: all(filterOptions.years),
+	},
+].filter((s): s is Section => !!s && s.options.length > 1);
 ---
 
 <button
 	type="button"
 	popovertarget="filter-popover"
 	class:list={[
-		"flex h-12 items-center gap-1.5 border bg-slate-800 px-3 text-xs font-bold uppercase tracking-widest transition-colors hover:border-amber-500 hover:text-amber-500",
+		"flex h-12 items-center gap-1.5 border bg-slate-800 px-3 text-xs font-bold uppercase tracking-widest transition-colors hover:border-amber-500 hover:text-amber-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500",
 		activeCount > 0
 			? "border-amber-500 text-amber-500"
 			: "border-slate-700 text-slate-300",
@@ -29,129 +67,50 @@ const activeCount = [publisher, year, readingState].filter(Boolean).length;
 	<Icon name="filter-list" class="h-3.5 w-3.5" color="currentColor" />
 	Filter
 	{activeCount > 0 && (
-		<span class="flex h-4 w-4 items-center justify-center bg-amber-500 text-[9px] font-black text-slate-900">
-			{activeCount}
-		</span>
+		<>
+			<span class="flex h-4 w-4 items-center justify-center bg-amber-500 text-[9px] font-black text-slate-900">
+				{activeCount}
+			</span>
+			<span class="sr-only">active</span>
+		</>
 	)}
 </button>
 
-<div id="filter-popover" popover="manual" class="filter-popover" role="dialog">
-	<div
-		class="flex w-full flex-col border-t-2 border-amber-500 bg-slate-900 shadow-xl shadow-black/40"
-	>
-		{showReadingState && (
-			<div class="flex flex-col gap-3 border-b border-slate-800 p-4">
-				<span class="text-[10px] font-bold uppercase tracking-widest text-slate-400">
-					Reading State
+<UtilityPopover id="filter-popover" title="Filters">
+	<div class="divide-y divide-slate-800">
+		{sections.map(({ param, label, current, options }) => (
+			<div class="flex flex-col gap-3 p-4">
+				<span
+					id={`filter-${param}-label`}
+					class="text-[10px] font-bold uppercase tracking-widest text-slate-400"
+				>
+					{label}
 				</span>
-				<div class="flex flex-wrap gap-2">
-					{(
-						[
-							["", "All"],
-							["unread", "Unread"],
-							["reading", "Reading"],
-							["read", "Read"],
-						] as [string, string][]
-					).map(([val, label]) => {
-						const active = (readingState ?? "") === val;
+				<ul
+					aria-labelledby={`filter-${param}-label`}
+					class="flex flex-wrap gap-2"
+				>
+					{options.map(([value, text]) => {
+						const active = (current ?? "") === value;
 						return (
-							<a
-								href={browseUrl(Astro.url, "state", val || null)}
-								class:list={[
-									"px-3 py-1.5 text-xs font-bold uppercase tracking-widest border transition-colors",
-									active
-										? "border-amber-500 bg-amber-500 text-slate-900"
-										: "border-slate-700 text-slate-400 hover:border-amber-500 hover:text-amber-500",
-								]}
-							>
-								{label}
-							</a>
+							<li>
+								<a
+									href={browseUrl(Astro.url, param, value || null)}
+									aria-current={active ? "true" : undefined}
+									class:list={[
+										"inline-flex min-h-12 items-center border px-3 text-xs font-bold uppercase tracking-widest transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500",
+										active
+											? "border-amber-500 bg-amber-500 text-slate-900"
+											: "border-slate-700 text-slate-400 hover:border-amber-500 hover:text-amber-500",
+									]}
+								>
+									{text}
+								</a>
+							</li>
 						);
 					})}
-				</div>
+				</ul>
 			</div>
-		)}
-
-		{filterOptions.publishers.length > 0 && (
-			<div class="flex flex-col gap-3 border-b border-slate-800 p-4">
-				<span class="text-[10px] font-bold uppercase tracking-widest text-slate-400">
-					Publisher
-				</span>
-				<div class="flex flex-wrap gap-2">
-					<a
-						href={browseUrl(Astro.url, "publisher", null)}
-						class:list={[
-							"px-3 py-1.5 text-xs font-bold uppercase tracking-widest border transition-colors",
-							!publisher
-								? "border-amber-500 bg-amber-500 text-slate-900"
-								: "border-slate-700 text-slate-400 hover:border-amber-500 hover:text-amber-500",
-						]}
-					>
-						All
-					</a>
-					{filterOptions.publishers.map((pub) => (
-						<a
-							href={browseUrl(Astro.url, "publisher", pub)}
-							class:list={[
-								"px-3 py-1.5 text-xs font-bold uppercase tracking-widest border transition-colors",
-								publisher === pub
-									? "border-amber-500 bg-amber-500 text-slate-900"
-									: "border-slate-700 text-slate-400 hover:border-amber-500 hover:text-amber-500",
-							]}
-						>
-							{pub}
-						</a>
-					))}
-				</div>
-			</div>
-		)}
-
-		{filterOptions.years.length > 0 && (
-			<div class="flex flex-col gap-3 p-4">
-				<span class="text-[10px] font-bold uppercase tracking-widest text-slate-400">
-					Year
-				</span>
-				<div class="flex flex-wrap gap-2">
-					<a
-						href={browseUrl(Astro.url, "year", null)}
-						class:list={[
-							"px-3 py-1.5 text-xs font-bold uppercase tracking-widest border transition-colors",
-							!year
-								? "border-amber-500 bg-amber-500 text-slate-900"
-								: "border-slate-700 text-slate-400 hover:border-amber-500 hover:text-amber-500",
-						]}
-					>
-						All
-					</a>
-					{filterOptions.years.map((y) => (
-						<a
-							href={browseUrl(Astro.url, "year", y)}
-							class:list={[
-								"px-3 py-1.5 text-xs font-bold uppercase tracking-widest border transition-colors",
-								year === y
-									? "border-amber-500 bg-amber-500 text-slate-900"
-									: "border-slate-700 text-slate-400 hover:border-amber-500 hover:text-amber-500",
-							]}
-						>
-							{y}
-						</a>
-					))}
-				</div>
-			</div>
-		)}
+		))}
 	</div>
-</div>
-
-<style>
-.filter-popover {
-	position: fixed;
-	position-anchor: --util-anchor;
-	position-area: bottom;
-	width: 100vw;
-	max-width: 1600px;
-	left: 0;
-	right: 0;
-	margin-inline: auto;
-	margin-top: 0.5rem;
-}
-</style>
+</UtilityPopover>

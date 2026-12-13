@@ -1,5 +1,6 @@
 ---
 import Icon from "@components/Icon/Icon.astro";
+import UtilityPopover from "@components/UtilityPopover.astro";
 import { browseParams, browseUrl, SERIES_SORT_OPTIONS } from "@lib/browsing";
 
 type SortOption = {
@@ -19,22 +20,21 @@ const { sort: currentSort } = browseParams(Astro.url.searchParams);
 <button
 	type="button"
 	popovertarget="sort-popover"
-	class="flex h-12 items-center gap-1.5 border border-slate-700 bg-slate-800 px-3 text-xs font-bold uppercase tracking-widest text-slate-300 transition-colors hover:border-amber-500 hover:text-amber-500"
+	class="flex h-12 items-center gap-1.5 border border-slate-700 bg-slate-800 px-3 text-xs font-bold uppercase tracking-widest text-slate-300 transition-colors hover:border-amber-500 hover:text-amber-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500"
 >
 	<Icon name="sort" class="h-3.5 w-3.5" color="currentColor" />
 	Sort
 </button>
 
-<div id="sort-popover" popover="manual" class="sort-popover" role="dialog">
-	<menu
-		class="flex w-full flex-col border-t-2 border-amber-500 bg-slate-900 shadow-xl shadow-black/40"
-	>
+<UtilityPopover id="sort-popover" title="Sort by">
+	<ul class="flex flex-col">
 		{options.map((opt, i) => (
 			<li class:list={[{ "border-t border-slate-800": i > 0 }]}>
 				<a
 					href={browseUrl(Astro.url, "sort", opt.value)}
+					aria-current={currentSort === opt.value ? "true" : undefined}
 					class:list={[
-						"flex items-center gap-3 px-4 py-3 text-xs font-bold uppercase tracking-widest transition-colors hover:bg-slate-800 hover:text-amber-500",
+						"flex min-h-12 items-center gap-3 px-4 py-3 text-xs font-bold uppercase tracking-widest transition-colors hover:bg-slate-800 hover:text-amber-500 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-amber-500",
 						currentSort === opt.value ? "text-amber-500" : "text-slate-400",
 					]}
 				>
@@ -43,19 +43,5 @@ const { sort: currentSort } = browseParams(Astro.url.searchParams);
 				</a>
 			</li>
 		))}
-	</menu>
-</div>
-
-<style>
-.sort-popover {
-	position: fixed;
-	position-anchor: --util-anchor;
-	position-area: bottom;
-	width: 100vw;
-	max-width: 1600px;
-	left: 0;
-	right: 0;
-	margin-inline: auto;
-	margin-top: 0.5rem;
-}
-</style>
+	</ul>
+</UtilityPopover>
