@@ -15,12 +15,32 @@ npx vitest
 npx vitest run --project node
 npx vitest run --project browser
 
-# Run tests with coverage
-npx vitest run --coverage
+# Run both projects with coverage
+npm run test:coverage
 ```
 
 The browser project needs Playwright's Chromium. Install it once with
 `npx playwright install chromium-headless-shell` (CI installs it automatically).
+
+## Coverage
+
+`npm run test:coverage` runs `vitest run --coverage` with the `v8` provider
+(`@vitest/coverage-v8`, pinned to the installed Vitest version). It prints a text table and writes
+`coverage/index.html` and `coverage/coverage-summary.json` (git-ignored).
+
+- **Scope**: every `src/**/*.{ts,tsx}` module, whether or not a test imports it, so untested files
+  show up at 0%. Test files, fixtures (`mocks/` directories and `*.mock.ts(x)`) and `*.d.ts`
+  declarations are excluded. Type-only modules are listed but have no statements, so they don't
+  change the totals.
+- **Not measured**: `.astro` pages/components (Vitest doesn't compile them) and the service worker
+  in `public/` (`tests/pwa-worker.test.ts` evaluates it with `node:vm`, which v8 coverage doesn't
+  attribute to the source file).
+- **Projects**: the `node` and `browser` projects are merged into one report. Islands such as
+  `ComicReader.tsx` are covered only by browser tests, so `--project node --coverage` reports them
+  at 0% and a much lower total; use the full command for the real figure.
+- **Thresholds**: none yet; the report is informational and PR CI runs `npm test`, not coverage.
+  Add `coverage.thresholds` only from a measured run (round the totals down), and enforce them in
+  CI at the same time so the floor is a real gate.
 
 ## Test discovery
 

@@ -16,6 +16,15 @@ const aliases = [
 export default defineConfig({
 	resolve: { alias: aliases },
 	test: {
+		// `npm run test:coverage`: one report merged from both projects (docs/TESTING.md).
+		coverage: {
+			provider: "v8",
+			reporter: ["text", "html", "json-summary"],
+			// Every production module, so untested files report 0% instead of vanishing.
+			include: ["src/**/*.{ts,tsx}"],
+			// Test files are excluded by default; also drop fixtures and declaration files.
+			exclude: ["src/**/mocks/**", "src/**/*.mock.{ts,tsx}", "src/**/*.d.ts"],
+		},
 		projects: [
 			{
 				test: {
