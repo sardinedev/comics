@@ -4,14 +4,17 @@ import { AddToLibrary } from "@components/AddToLibrary/AddToLibrary";
 import Breadcrumbs from "@components/Breadcrumbs.astro";
 import { BulkDownload } from "@components/ComicCache/BulkDownload";
 import type { ComicCacheMetadataInput } from "@components/ComicCache/comicCache.utils";
+import ComicvineUnavailable from "@components/ComicvineUnavailable.astro";
 import CoverGrid from "@components/CoverGrid.astro";
 import CoverLeaf from "@components/CoverLeaf/CoverLeaf.astro";
 import Icon from "@components/Icon/Icon.astro";
 import PageHeading from "@components/PageHeading.astro";
 import PageNavigator from "@components/PageNavigator.astro";
 import {
+	type ComicvineFailure,
 	getIssuesFromVolume,
 	getVolumeDetails,
+	settleComicvine,
 } from "@data/comicvine/comicvine";
 import type {
 	ComicvineIssues,
@@ -43,6 +46,7 @@ let cvVolume: ComicvineVolume | null = null;
 let cvPageIssues: ComicvineIssues[] = [];
 // Mylar may already have issues for a series the sync has not indexed yet.
 let inMylar = false;
+let cvError: ComicvineFailure | null = null;
 
 if (!series) {
 	const tracked = mylarHasSeriesIssues(id, MYLAR_STATUS_TIMEOUT_MS).catch(
@@ -52,20 +56,28 @@ if (!series) {
 			return false;
 		},
 	);
-	try {
-		cvVolume = await getVolumeDetails(id);
-	} catch {
-		cvVolume = null;
+	const volume = await settleComicvine(getVolumeDetails(id));
+	// Only a genuine miss leaves the page; an outage says so in place.
+	if (!volume.data && (!volume.error || volume.error === "not-found")) {
+		return Astro.redirect("/series");
 	}
-	if (!cvVolume) return Astro.redirect("/series");
-
-	const count = cvVolume.count_of_issues ?? 0;
-	const window = pageWindow(page, BROWSE_PAGE_SIZE, count);
-	currentPage = window.page;
-	totalPages = pageCount(count, window.pageSize);
-	cvPageIssues =
-		(await getIssuesFromVolume(id, window.from, window.size)) ?? [];
+	cvVolume = volume.data;
+	cvError = volume.error;
+	if (cvVolume) {
+		const count = cvVolume.count_of_issues ?? 0;
+		const window = pageWindow(page, BROWSE_PAGE_SIZE, count);
+		currentPage = window.page;
+		totalPages = pageCount(count, window.pageSize);
+		if (count > 0) {
+			const issuesPage = await settleComicvine(
+				getIssuesFromVolume(id, window.from, window.size),
+			);
+			cvPageIssues = issuesPage.data ?? [];
+			cvError = issuesPage.error;
+		}
+	}
 	inMylar = await tracked;
+	if (cvError) Astro.response.status = 503;
 }
 
 /**
@@ -303,6 +315,16 @@ const cover2 = issues[1]?.issue_cover_url ?? null;
 	)}
 
 	<!-- ComicVine fallback: same issue grid with real covers -->
+	{cvError && (
+		<ComicvineUnavailable
+			reason={cvError}
+			fallback={
+				cvVolume
+					? "This series' issues can't be listed right now."
+					: "This series can't be shown right now."
+			}
+		/>
+	)}
 	{cvPageIssues.length > 0 && (
 		<CoverGrid>
 			{cvPageIssues.map((issue) => (

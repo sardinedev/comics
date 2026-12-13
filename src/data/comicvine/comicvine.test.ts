@@ -6,6 +6,11 @@ import type {
 	ComicvineVolume,
 } from "./comicvine.types";
 
+vi.mock("@lib/env", () => ({
+	env: (key: string) =>
+		key === "COMICVINE_API_KEY" ? "secret-comicvine-key" : undefined,
+}));
+
 const mockFetch = vi.fn();
 
 vi.stubGlobal("fetch", mockFetch);
@@ -91,7 +96,7 @@ describe("getWeeklyComics", () => {
 		);
 	});
 
-	it("throws error when API returns non-OK status code", async () => {
+	it("throws an explicit error when API returns non-OK status code", async () => {
 		mockFetch.mockResolvedValueOnce(
 			mockFetchResponse(
 				{
@@ -103,9 +108,25 @@ describe("getWeeklyComics", () => {
 		);
 
 		const { getWeeklyComics } = await import("./comicvine");
-		await expect(getWeeklyComics("2026-01-01", "2026-01-07")).rejects.toThrow(
-			"Fetching weekly comics",
+		await expect(
+			getWeeklyComics("2026-01-01", "2026-01-07"),
+		).rejects.toMatchObject({
+			name: "ComicvineError",
+			kind: "unavailable",
+			message: expect.stringContaining("Invalid API Key"),
+		});
+	});
+
+	it("resolves an empty week as zero issues, not a failure", async () => {
+		mockFetch.mockResolvedValueOnce(
+			mockFetchResponse(mockComicvineResponse([] as ComicvineIssues[], 1, 0)),
 		);
+
+		const { getWeeklyComics } = await import("./comicvine");
+		await expect(getWeeklyComics("2026-01-01", "2026-01-07")).resolves.toEqual({
+			totalResults: 0,
+			issues: [],
+		});
 	});
 
 	it("throws error when fetch fails with HTTP error", async () => {
@@ -164,13 +185,13 @@ describe("getComicIssueDetails", () => {
 		);
 	});
 
-	it("throws error when fetch fails", async () => {
+	it("reports an unknown issue as not found", async () => {
 		mockFetch.mockResolvedValueOnce(mockFetchResponse({}, 404));
 
 		const { getComicIssueDetails } = await import("./comicvine");
-		await expect(getComicIssueDetails(12345)).rejects.toThrow(
-			"Error fetching comic issue details",
-		);
+		await expect(getComicIssueDetails(12345)).rejects.toMatchObject({
+			kind: "not-found",
+		});
 	});
 });
 
@@ -219,13 +240,18 @@ describe("getVolumeDetails", () => {
 		);
 	});
 
-	it("throws error when fetch fails", async () => {
-		mockFetch.mockResolvedValueOnce(mockFetchResponse({}, 404));
+	it("reports an unknown volume as not found", async () => {
+		mockFetch.mockResolvedValueOnce(
+			mockFetchResponse({
+				...mockComicvineResponse([], 101),
+				error: "Object Not Found",
+			}),
+		);
 
 		const { getVolumeDetails } = await import("./comicvine");
-		await expect(getVolumeDetails(5000)).rejects.toThrow(
-			"Error fetching comic volume details",
-		);
+		await expect(getVolumeDetails(5000)).rejects.toMatchObject({
+			kind: "not-found",
+		});
 	});
 });
 
@@ -280,13 +306,22 @@ describe("getIssuesFromVolume", () => {
 		);
 	});
 
-	it("returns undefined when fetch fails", async () => {
+	it("throws instead of returning no issues when fetch fails", async () => {
 		mockFetch.mockResolvedValueOnce(mockFetchResponse({}, 500));
 
 		const { getIssuesFromVolume } = await import("./comicvine");
-		const result = await getIssuesFromVolume(100);
+		await expect(getIssuesFromVolume(100)).rejects.toMatchObject({
+			kind: "unavailable",
+		});
+	});
 
-		expect(result).toBeUndefined();
+	it("resolves a volume without issues as an empty list", async () => {
+		mockFetch.mockResolvedValueOnce(
+			mockFetchResponse(mockComicvineResponse([] as ComicvineIssues[])),
+		);
+
+		const { getIssuesFromVolume } = await import("./comicvine");
+		await expect(getIssuesFromVolume(100)).resolves.toEqual([]);
 	});
 
 	it("sorts issues by cover_date ascending", async () => {
@@ -301,5 +336,141 @@ describe("getIssuesFromVolume", () => {
 			expect.stringContaining("sort=cover_date:asc"),
 			expect.any(Object),
 		);
+	});
+});
+
+describe("searchVolumes", () => {
+	it("resolves zero matches as an empty page", async () => {
+		mockFetch.mockResolvedValueOnce(
+			mockFetchResponse(mockComicvineResponse([], 1, 0)),
+		);
+
+		const { searchVolumes } = await import("./comicvine");
+		await expect(searchVolumes("zzzz")).resolves.toEqual({
+			results: [],
+			total: 0,
+		});
+	});
+
+	it("throws on upstream failure instead of reporting zero matches", async () => {
+		mockFetch.mockResolvedValueOnce(mockFetchResponse({}, 502));
+
+		const { searchVolumes } = await import("./comicvine");
+		await expect(searchVolumes("Saga")).rejects.toMatchObject({
+			kind: "unavailable",
+		});
+	});
+});
+
+describe("Comic Vine request failures", () => {
+	it("bounds every request with a timeout signal", async () => {
+		mockFetch.mockResolvedValueOnce(
+			mockFetchResponse(mockComicvineResponse([])),
+		);
+
+		const { searchVolumes } = await import("./comicvine");
+		await searchVolumes("Saga");
+
+		const [, init] = mockFetch.mock.calls[0];
+		expect(init.signal).toBeInstanceOf(AbortSignal);
+	});
+
+	it("reports a timeout once, without retrying", async () => {
+		mockFetch.mockRejectedValueOnce(
+			new DOMException("The operation timed out.", "TimeoutError"),
+		);
+
+		const { COMICVINE_TIMEOUT_MS, searchVolumes } = await import("./comicvine");
+		await expect(searchVolumes("Saga")).rejects.toMatchObject({
+			kind: "timeout",
+			message: expect.stringContaining(`${COMICVINE_TIMEOUT_MS}ms`),
+		});
+		expect(mockFetch).toHaveBeenCalledTimes(1);
+	});
+
+	it("reports a timeout while reading the body", async () => {
+		mockFetch.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			json: () =>
+				Promise.reject(
+					new DOMException("The operation timed out.", "TimeoutError"),
+				),
+		} as Response);
+
+		const { searchVolumes } = await import("./comicvine");
+		await expect(searchVolumes("Saga")).rejects.toMatchObject({
+			kind: "timeout",
+		});
+	});
+
+	it.each([
+		["HTTP 420", mockFetchResponse({}, 420)],
+		["HTTP 429", mockFetchResponse({}, 429)],
+		[
+			"status 107",
+			mockFetchResponse({
+				...mockComicvineResponse([], 107),
+				error: "Rate limit exceeded",
+			}),
+		],
+	])("reports a rate limit from %s without retrying", async (_, response) => {
+		mockFetch.mockReturnValueOnce(response);
+
+		const { searchVolumes } = await import("./comicvine");
+		await expect(searchVolumes("Saga")).rejects.toMatchObject({
+			kind: "rate-limited",
+		});
+		expect(mockFetch).toHaveBeenCalledTimes(1);
+	});
+
+	it("reports network errors and unreadable bodies as unavailable", async () => {
+		const { searchVolumes } = await import("./comicvine");
+
+		mockFetch.mockRejectedValueOnce(new TypeError("fetch failed"));
+		await expect(searchVolumes("Saga")).rejects.toMatchObject({
+			kind: "unavailable",
+		});
+
+		mockFetch.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			json: () => Promise.reject(new SyntaxError("Unexpected token <")),
+		} as Response);
+		await expect(searchVolumes("Saga")).rejects.toMatchObject({
+			kind: "unavailable",
+		});
+	});
+
+	it("never puts the API key in the error message", async () => {
+		mockFetch.mockRejectedValueOnce(new TypeError("fetch failed"));
+
+		const { searchVolumes } = await import("./comicvine");
+		const error = await searchVolumes("Saga").catch((caught) => caught);
+
+		expect(mockFetch.mock.calls[0][0]).toContain("secret-comicvine-key");
+		expect(String(error)).not.toContain("secret-comicvine-key");
+	});
+
+	it("does not log a caller abort as an outage", async () => {
+		const log = vi.spyOn(console, "error").mockImplementation(() => {});
+		const controller = new AbortController();
+		controller.abort();
+		mockFetch.mockRejectedValueOnce(
+			new DOMException("This operation was aborted", "AbortError"),
+		);
+
+		const { searchVolumes } = await import("./comicvine");
+		await expect(
+			searchVolumes("Saga", 6, 0, controller.signal),
+		).rejects.toBeDefined();
+
+		expect(mockFetch.mock.calls[0][1].signal.aborted).toBe(true);
+		expect(log).not.toHaveBeenCalled();
+	});
+
+	it("treats unknown errors as unavailable", async () => {
+		const { comicvineFailure } = await import("./comicvine");
+		expect(comicvineFailure(new Error("boom"))).toBe("unavailable");
 	});
 });

@@ -80,6 +80,13 @@ Shared shapes live next to the clients:
 - Each sync reads the indexed state of a series' issues by ID, so the check has no 10,000-document limit.
 - `issue_date_source` records whether `issue_date` is a ComicVine store date or a Mylar date. Later syncs keep a ComicVine date, while a Mylar date keeps following Mylar. Issues enriched before this field existed have no source and follow Mylar, because earlier syncs had already replaced their ComicVine dates.
 
+**Failures**
+
+- Each request has an 8 second timeout (`COMICVINE_TIMEOUT_MS`) and is never retried, so a rate limit is not made worse.
+- Helpers throw `ComicvineError` with a `kind`: `timeout`, `rate-limited` (HTTP 420/429 or status 107), `not-found` (HTTP 404 or status 101) or `unavailable`. Zero matches resolve as an empty list, never as an error. Messages omit the request URL because it carries the API key.
+- `GET /api/search/comicvine` answers 504 for a timeout, 503 for a rate limit and 502 otherwise, with `{ error, reason }`. `GET /api/search` answers 503 when Elasticsearch fails.
+- Pages keep their other sections when Comic Vine fails: search keeps library results, New This Week keeps Recently Added, and a ComicVine-only series keeps its header. The failed section says why instead of showing an empty state. A ComicVine-only series redirects to `/series` only when Comic Vine reports it not found; an outage answers 503 with the reason. The search dialog shows each source as soon as it answers and names the source that failed.
+
 **Images**
 
 - Comic Vine's CDN (Cloudflare) blocks server-to-server requests with HTTP 403.

@@ -1,5 +1,6 @@
 ---
 import ActiveFilters from "@components/ActiveFilters.astro";
+import ComicvineUnavailable from "@components/ComicvineUnavailable.astro";
 import CoverGrid from "@components/CoverGrid.astro";
 import CoverLeaf from "@components/CoverLeaf/CoverLeaf.astro";
 import EmptyState from "@components/EmptyState.astro";
@@ -30,9 +31,11 @@ const [results, filterOptions] =
 		: [null, { publishers: [], years: [] }];
 const libraryResults = results?.library ?? { items: [], total: 0 };
 const cvResults = results?.comicvine.results ?? [];
+const cvError = results?.comicvine.error ?? null;
 const page = results?.page ?? 1;
 const totalPages = results?.totalPages ?? 0;
-const hasResults = libraryResults.items.length > 0 || cvResults.length > 0;
+const hasLibraryResults = libraryResults.items.length > 0;
+const hasResults = hasLibraryResults || cvResults.length > 0;
 const filtered = hasActiveFilters(filters);
 ---
 
@@ -90,7 +93,11 @@ const filtered = hasActiveFilters(filters);
 			{!hasResults && (
 				<EmptyState
 					eyebrow="No matches"
-					title={`Nothing found for “${q}”`}
+					title={
+						cvError
+							? `No library matches for “${q}”`
+							: `Nothing found for “${q}”`
+					}
 					actions={[
 						...(filtered
 							? [{ href: clearFiltersUrl(Astro.url), label: "Clear filters" }]
@@ -98,13 +105,15 @@ const filtered = hasActiveFilters(filters);
 						{ href: "/series", label: "Browse your series" },
 					]}
 				>
-					{filtered
-						? "The filters may be hiding a match. Clear them to search everything, or try a different title."
-						: "No series matched that search. Check the spelling or try a shorter title."}
+					{cvError
+						? `Your library has no match${filtered ? " with these filters" : ""}. ComicVine couldn't be searched, so it may still have one.`
+						: filtered
+							? "The filters may be hiding a match. Clear them to search everything, or try a different title."
+							: "No series matched that search. Check the spelling or try a shorter title."}
 				</EmptyState>
 			)}
 
-			{libraryResults.items.length > 0 && (
+			{hasLibraryResults && (
 				<section class="mb-16">
 					<div class="mb-6 flex items-end justify-between border-b border-slate-800 pb-4">
 						<div>
@@ -132,28 +141,41 @@ const filtered = hasActiveFilters(filters);
 				</section>
 			)}
 
-			{cvResults.length > 0 && (
+			{(cvResults.length > 0 || cvError) && (
 				<section class="mb-16">
 					<div class="mb-6 flex items-end justify-between border-b border-slate-800 pb-4">
 						<div>
 							<EyebrowLabel class="mb-1">ComicVine</EyebrowLabel>
 							<h2 class="text-2xl tracking-tight text-white">On ComicVine</h2>
 						</div>
-						<span class="text-xs font-bold uppercase tracking-widest text-slate-500">
-							{results?.comicvine.total} series
-						</span>
+						{!cvError && (
+							<span class="text-xs font-bold uppercase tracking-widest text-slate-500">
+								{results?.comicvine.total} series
+							</span>
+						)}
 					</div>
-					<CoverGrid>
-						{cvResults.map((v) => (
-							<CoverLeaf
-								type="series"
-								id={String(v.id)}
-								name={v.name}
-								year={v.start_year}
-								cover={v.image?.small_url}
-							/>
-						))}
-					</CoverGrid>
+					{cvError ? (
+						<ComicvineUnavailable
+							reason={cvError}
+							fallback={
+								hasLibraryResults
+									? "Library results are still shown."
+									: undefined
+							}
+						/>
+					) : (
+						<CoverGrid>
+							{cvResults.map((v) => (
+								<CoverLeaf
+									type="series"
+									id={String(v.id)}
+									name={v.name}
+									year={v.start_year}
+									cover={v.image?.small_url}
+								/>
+							))}
+						</CoverGrid>
+					)}
 				</section>
 			)}
 

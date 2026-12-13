@@ -1,9 +1,10 @@
 ---
+import ComicvineUnavailable from "@components/ComicvineUnavailable.astro";
 import CoverGrid from "@components/CoverGrid.astro";
 import CoverLeaf from "@components/CoverLeaf/CoverLeaf.astro";
 import EyebrowLabel from "@components/EyebrowLabel.astro";
 import PageHeading from "@components/PageHeading.astro";
-import { getWeeklyComics } from "@data/comicvine/comicvine";
+import { getWeeklyComics, settleComicvine } from "@data/comicvine/comicvine";
 import { getNewlyAddedIssues } from "@data/elastic/queries";
 import Layout from "@layouts/Layout.astro";
 
@@ -27,9 +28,10 @@ const weekLabel =
 		year: "numeric",
 	});
 
-const [addedIssues, weeklyComics] = await Promise.all([
+// A ComicVine outage only affects its own section; recently added still renders.
+const [addedIssues, weekly] = await Promise.all([
 	getNewlyAddedIssues(),
-	getWeeklyComics(fmt(monday), fmt(sunday)),
+	settleComicvine(getWeeklyComics(fmt(monday), fmt(sunday))),
 ]);
 ---
 
@@ -79,17 +81,20 @@ const [addedIssues, weeklyComics] = await Promise.all([
 				<EyebrowLabel class="mb-1">Store date {weekLabel}</EyebrowLabel>
 				<h2 class="text-2xl tracking-tight text-white">Published This Week</h2>
 			</div>
-			<span class="text-xs font-bold uppercase tracking-widest text-slate-500"
-				>{weeklyComics.totalResults}
-				issue{weeklyComics.totalResults !== 1 ? "s" : ""}</span
-			>
+			{weekly.data && (
+				<span class="text-xs font-bold uppercase tracking-widest text-slate-500">
+					{`${weekly.data.totalResults} issue${weekly.data.totalResults !== 1 ? "s" : ""}`}
+				</span>
+			)}
 		</div>
 
-		{weeklyComics.issues.length === 0 ? (
+		{weekly.data === null ? (
+			<ComicvineUnavailable reason={weekly.error} />
+		) : weekly.data.issues.length === 0 ? (
 			<p class="text-sm text-slate-600">No issues this week.</p>
 		) : (
 			<ol class="grid grid-cols-3 gap-x-4 gap-y-8 md:grid-cols-5 lg:grid-cols-8">
-				{weeklyComics.issues.map((issue) => (
+				{weekly.data.issues.map((issue) => (
 					<li class="group flex flex-col gap-2">
 						<a
 							href={`/series/${issue.volume.id}`}
