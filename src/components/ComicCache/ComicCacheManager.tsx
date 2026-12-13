@@ -264,7 +264,7 @@ export function ComicCacheManager() {
 				role="status"
 				aria-live="polite"
 			>
-				<div class="flex items-center gap-3 text-sm font-bold uppercase tracking-widest text-slate-500">
+				<div class="flex items-center gap-3 text-sm font-bold uppercase tracking-widest text-slate-400">
 					<Icon name="sync" class="h-4 w-4" />
 					Reading cache
 				</div>
@@ -309,20 +309,20 @@ export function ComicCacheManager() {
 			)}
 			<div class="grid gap-px overflow-hidden border border-slate-800 bg-slate-800 sm:grid-cols-3">
 				<div class="bg-slate-900 p-4">
-					<p class="text-[10px] font-bold uppercase tracking-widest text-slate-600">
+					<p class="text-[10px] font-bold uppercase tracking-widest text-slate-400">
 						Saved comics
 					</p>
 					<p class="mt-2 text-3xl font-black text-white">{comics.length}</p>
 				</div>
 				<div class="bg-slate-900 p-4">
-					<p class="text-[10px] font-bold uppercase tracking-widest text-slate-600">
+					<p class="text-[10px] font-bold uppercase tracking-widest text-slate-400">
 						Storage used
 					</p>
 					<p class="mt-2 text-3xl font-black text-white">
 						{formatBytes(totalSize)}
 					</p>
 					{storage && storage.quota > 0 && (
-						<p class="mt-2 text-[10px] font-bold uppercase tracking-widest text-slate-600">
+						<p class="mt-2 text-[10px] font-bold uppercase tracking-widest text-slate-400">
 							{formatBytes(storage.usage)} of {formatBytes(storage.quota)} used
 							{" · "}
 							{storage.persisted
@@ -332,7 +332,7 @@ export function ComicCacheManager() {
 					)}
 				</div>
 				<div class="bg-slate-900 p-4">
-					<p class="text-[10px] font-bold uppercase tracking-widest text-slate-600">
+					<p class="text-[10px] font-bold uppercase tracking-widest text-slate-400">
 						Selected
 					</p>
 					<p class="mt-2 text-3xl font-black text-white">
@@ -376,7 +376,7 @@ export function ComicCacheManager() {
 
 			{comics.length === 0 ? (
 				<div class="border border-slate-800 bg-slate-900 p-8">
-					<p class="text-sm text-slate-500">
+					<p class="text-sm text-slate-400">
 						No comics are downloaded in this browser.
 					</p>
 				</div>
@@ -406,7 +406,10 @@ export function ComicCacheManager() {
 										loading="lazy"
 									/>
 								) : (
-									<div class="flex h-full w-full items-center justify-center text-slate-600">
+									<div
+										class="flex h-full w-full items-center justify-center text-slate-600"
+										aria-hidden="true"
+									>
 										<Icon name="image-placeholder" class="h-6 w-6" />
 									</div>
 								)}
@@ -425,12 +428,12 @@ export function ComicCacheManager() {
 										{formatIssueTitle(comic)}
 									</a>
 								)}
-								<p class="mt-1 truncate text-xs text-slate-500">
+								<p class="mt-1 truncate text-xs text-slate-400">
 									{comic.deletionPending
 										? "Deletion pending"
 										: formatIssueMeta(comic)}
 								</p>
-								<p class="mt-2 text-[10px] font-bold uppercase tracking-widest text-slate-600">
+								<p class="mt-2 text-[10px] font-bold uppercase tracking-widest text-slate-400">
 									{formatBytes(comic.sizeBytes)}
 									{!comic.deletionPending &&
 										` · Downloaded ${comic.cachedAt.slice(0, 10)}`}
