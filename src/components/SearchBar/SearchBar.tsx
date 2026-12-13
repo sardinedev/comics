@@ -281,6 +281,9 @@ export function SearchBar({
 				return;
 			}
 
+			// Clear the previous query's matches so a pending source never shows them.
+			setLibraryResults([]);
+			setCvResults([]);
 			setDownloadedResults([]);
 			setLoadingDownloaded(false);
 			setLoadingLibrary(true);
@@ -312,7 +315,11 @@ export function SearchBar({
 			load<LibraryResult>(
 				"library",
 				`/api/search?q=${encodedQuery}`,
-				setLibraryResults,
+				(results) => {
+					setLibraryResults(results);
+					// Library rows come first, so they shift any ComicVine selection.
+					setActiveIndex(-1);
+				},
 				setLoadingLibrary,
 			);
 			load<CVResult>(
