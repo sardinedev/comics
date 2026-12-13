@@ -1,6 +1,15 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import {
+	afterAll,
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	test,
+	vi,
+} from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-preact";
+import "../../styles/global.css";
 import { DOUBLE_TAP_MAX_DELAY_MS } from "./comicReader.gestures";
 
 // Mock the utils module so component tests don't depend on real network or
@@ -162,6 +171,56 @@ async function waitPastTapDelay() {
 	await new Promise((resolve) =>
 		window.setTimeout(resolve, DOUBLE_TAP_MAX_DELAY_MS + 30),
 	);
+}
+
+function focusedElement(): HTMLElement | null {
+	const active = document.activeElement;
+	return active instanceof HTMLElement ? active : null;
+}
+
+/** Presses Tab until `matches` accepts the focused element. */
+async function tabUntil(
+	matches: (element: HTMLElement) => boolean,
+	maxTabs = 12,
+): Promise<HTMLElement> {
+	for (let tabs = 0; tabs < maxTabs; tabs += 1) {
+		await userEvent.tab();
+		const active = focusedElement();
+		if (active && matches(active)) return active;
+	}
+	throw new Error("Tab never reached the expected control");
+}
+
+/** Opacity of an element as painted, including its ancestors' opacity. */
+function paintedOpacity(element: Element): number {
+	let opacity = 1;
+	for (let node: Element | null = element; node; node = node.parentElement) {
+		opacity *= Number(getComputedStyle(node).opacity);
+	}
+	return opacity;
+}
+
+/** Asserts whether the HUD control with this label is painted. */
+async function expectControlShown(label: string, shown: boolean) {
+	const control = document.querySelector(
+		`[aria-label="${label}"]:not([aria-hidden])`,
+	);
+	if (!control) throw new Error(`${label} was not rendered`);
+	await vi.waitFor(() => {
+		expect(paintedOpacity(control) > 0).toBe(shown);
+	});
+}
+
+/** Waits out opacity transitions, then checks the focus ring is showing. */
+async function expectVisiblyFocused(element: HTMLElement) {
+	await vi.waitFor(() => {
+		const style = getComputedStyle(element);
+		expect(element.matches(":focus-visible")).toBe(true);
+		expect(style.display).not.toBe("none");
+		expect(paintedOpacity(element)).toBe(1);
+		expect(style.outlineStyle).toBe("solid");
+		expect(Number.parseFloat(style.outlineWidth)).toBeGreaterThan(0);
+	});
 }
 
 beforeEach(() => {
@@ -487,11 +546,262 @@ describe("ComicReader", () => {
 				.toBeInTheDocument();
 
 			// HUD is hidden after load — tap to reveal it.
+			await expectControlShown("Close reader", false);
 			await mouseTapReaderAt(window.innerWidth / 2, 100);
 
+			await expectControlShown("Close reader", true);
+		});
+	});
+
+	describe.each([
+		["mobile", 390, 844],
+		["desktop", 1280, 800],
+	])("keyboard access (%s)", (_size, width, height) => {
+		beforeEach(async () => {
+			await page.viewport(width, height);
+		});
+		afterAll(async () => {
+			// Vitest's default viewport, so later suites render as before.
+			await page.viewport(414, 896);
+		});
+
+		test("Tab reveals the controls with a visible focus frame and reaches Close reader", async () => {
+			setupHappyPath(3);
+
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
 			await expect
-				.element(page.getByRole("button", { name: "Close reader" }))
+				.element(page.getByRole("img", { name: "Page 1" }))
 				.toBeInTheDocument();
+			await expectControlShown("Close reader", false);
+
+			await userEvent.tab();
+
+			await expect.element(getReaderViewport()).toHaveFocus();
+			const frame = document.querySelector("[data-reader-focus-frame]");
+			if (!frame) throw new Error("Focus frame was not rendered");
+			const frameStyle = getComputedStyle(frame);
+			expect(frameStyle.display).toBe("block");
+			expect(frameStyle.outlineStyle).toBe("solid");
+			await expectControlShown("Close reader", true);
+
+			const close = await tabUntil(
+				(element) => element.getAttribute("aria-label") === "Close reader",
+			);
+			await expectVisiblyFocused(close);
+		});
+
+		test("Enter toggles the controls, and Tab still reaches them while hidden", async () => {
+			setupHappyPath(3);
+
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await expect
+				.element(page.getByRole("img", { name: "Page 1" }))
+				.toBeInTheDocument();
+			await userEvent.tab();
+			await expectControlShown("Close reader", true);
+
+			await userEvent.keyboard("{Enter}");
+			await expectControlShown("Close reader", false);
+			await expectControlShown("Next page", false);
+
+			await userEvent.keyboard("{Enter}");
+			await expectControlShown("Close reader", true);
+			await userEvent.keyboard("{Enter}");
+			await expectControlShown("Close reader", false);
+
+			// A hidden bar comes back as soon as one of its controls takes focus.
+			const close = await tabUntil(
+				(element) => element.getAttribute("aria-label") === "Close reader",
+			);
+			await expectVisiblyFocused(close);
+			const next = await tabUntil(
+				(element) => element.getAttribute("aria-label") === "Next page",
+			);
+			await expectVisiblyFocused(next);
+			expect(getVisiblePageImage(1)).toBeTruthy();
+		});
+
+		test("page buttons keep a visible focus at the last page", async () => {
+			setupHappyPath(3);
+
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await expect
+				.element(page.getByRole("img", { name: "Page 1" }))
+				.toBeInTheDocument();
+
+			const next = await tabUntil(
+				(element) => element.getAttribute("aria-label") === "Next page",
+			);
+			await expectVisiblyFocused(next);
+
+			await userEvent.keyboard("{Enter}");
+			await expect
+				.element(page.getByRole("img", { name: "Page 2" }))
+				.toHaveAttribute("data-current-page", "true");
+			await userEvent.keyboard("{Enter}");
+			await expect
+				.element(page.getByRole("img", { name: "Page 3" }))
+				.toHaveAttribute("data-current-page", "true");
+
+			// The control stays focusable (and focused) once it has nothing to do.
+			await expect.element(next).toHaveFocus();
+			expect(next.getAttribute("aria-disabled")).toBe("true");
+			await expectVisiblyFocused(next);
+		});
+
+		test("Space on a focused control activates it without turning the page", async () => {
+			setupHappyPath(3);
+			mockedSaveReadingProgress.mockImplementation(async (input) => ({
+				status: "saved-online",
+				progress: {
+					...input,
+					updatedAt: "2026-08-16T10:00:00.000Z",
+					syncStatus: "synced",
+				},
+			}));
+
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={2} />);
+			await expect
+				.element(page.getByRole("img", { name: "Page 2" }))
+				.toHaveAttribute("data-current-page", "true");
+
+			await tabUntil(
+				(element) => element.getAttribute("aria-label") === "Previous page",
+			);
+			await userEvent.keyboard(" ");
+
+			// The button's own action ran once; the global "next page" did not.
+			await expect
+				.element(page.getByRole("img", { name: "Page 1" }))
+				.toHaveAttribute("data-current-page", "true");
+			await waitPastTapDelay();
+			expect(getVisiblePageImage(1)).toBeTruthy();
+
+			await expect
+				.element(page.getByRole("status"))
+				.toMatchTextContent("saved online only");
+			await tabUntil(
+				(element) => element.getAttribute("aria-label") === "Dismiss",
+			);
+			await userEvent.keyboard(" ");
+
+			await expect
+				.element(page.getByText(/saved online only/))
+				.not.toBeInTheDocument();
+			expect(getVisiblePageImage(1)).toBeTruthy();
+		});
+	});
+
+	describe("keyboard shortcuts", () => {
+		test("Space still turns the page after a control is clicked", async () => {
+			setupHappyPath(3);
+
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={3} />);
+			await expect
+				.element(page.getByRole("img", { name: "Page 3" }))
+				.toBeInTheDocument();
+			await mouseTapReaderAt(window.innerWidth / 2, 100);
+			await expectControlShown("Previous page", true);
+
+			await page.getByRole("button", { name: "Previous page" }).click();
+			await expect
+				.element(page.getByRole("img", { name: "Page 2" }))
+				.toHaveAttribute("data-current-page", "true");
+
+			// The click didn't leave focus on "Previous page" for Space to repeat.
+			await userEvent.keyboard(" ");
+			await expect
+				.element(page.getByRole("img", { name: "Page 3" }))
+				.toHaveAttribute("data-current-page", "true");
+		});
+
+		test("Shift+Tab back to the pages keeps hidden controls hidden", async () => {
+			setupHappyPath(3);
+
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await expect
+				.element(page.getByRole("img", { name: "Page 1" }))
+				.toBeInTheDocument();
+			await userEvent.tab();
+			await userEvent.keyboard("{Enter}");
+			await expectControlShown("Close reader", false);
+
+			await userEvent.tab();
+			await userEvent.tab({ shift: true });
+
+			await expect.element(getReaderViewport()).toHaveFocus();
+			await expectControlShown("Close reader", false);
+		});
+
+		test("Space on the focused pages still turns the page", async () => {
+			setupHappyPath(3);
+
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await expect
+				.element(page.getByRole("img", { name: "Page 1" }))
+				.toBeInTheDocument();
+
+			await userEvent.keyboard(" ");
+			await expect
+				.element(page.getByRole("img", { name: "Page 2" }))
+				.toHaveAttribute("data-current-page", "true");
+
+			await userEvent.tab();
+			await expect.element(getReaderViewport()).toHaveFocus();
+			await userEvent.keyboard(" ");
+			await expect
+				.element(page.getByRole("img", { name: "Page 3" }))
+				.toHaveAttribute("data-current-page", "true");
+		});
+
+		test("leaves modified shortcuts to the browser", async () => {
+			setupHappyPath(3);
+
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+			await expect
+				.element(page.getByRole("img", { name: "Page 1" }))
+				.toBeInTheDocument();
+
+			await userEvent.keyboard("{Control>}{ArrowRight}{/Control}");
+			await userEvent.keyboard("{Alt>}{ArrowRight}{/Alt}");
+			await waitPastTapDelay();
+
+			expect(getVisiblePageImage(1)).toBeTruthy();
+		});
+
+		test("F without fullscreen support does not throw and taps still navigate", async () => {
+			setupHappyPath(3);
+			Object.defineProperty(document.documentElement, "requestFullscreen", {
+				configurable: true,
+				value: undefined,
+			});
+			const errors: unknown[] = [];
+			const onError = (event: ErrorEvent) => {
+				errors.push(event.error);
+				event.preventDefault();
+			};
+			window.addEventListener("error", onError);
+
+			try {
+				await render(<ComicReader issueId={ISSUE_ID} initialPage={1} />);
+				await expect
+					.element(page.getByRole("img", { name: "Page 1" }))
+					.toBeInTheDocument();
+
+				await userEvent.keyboard("f");
+				await userEvent.keyboard("F");
+				await new Promise((resolve) => window.setTimeout(resolve, 50));
+				expect(errors).toEqual([]);
+
+				await mouseTapReaderAt(window.innerWidth - 20, 100);
+				await expect
+					.element(page.getByRole("img", { name: "Page 2" }))
+					.toHaveAttribute("data-current-page", "true");
+			} finally {
+				window.removeEventListener("error", onError);
+				// Drop the own-property shadow so the prototype method is back.
+				Reflect.deleteProperty(document.documentElement, "requestFullscreen");
+			}
 		});
 	});
 
@@ -586,6 +896,10 @@ describe("ComicReader", () => {
 			await expect
 				.element(page.getByRole("img", { name: "Page 1" }))
 				.toBeInTheDocument();
+			// Page 1 is saved from an effect after paint; turn only once it has run.
+			await vi.waitFor(() => {
+				expect(mockedSaveReadingProgress).toHaveBeenCalledOnce();
+			});
 			await userEvent.keyboard("{ArrowRight}");
 			await expect
 				.element(page.getByRole("img", { name: "Page 2" }))

@@ -7,10 +7,11 @@ import { isQuotaExceededError } from "@lib/offline/storage";
 import { useComputed, useSignal } from "@preact/signals";
 import type {
 	ComponentChildren,
+	TargetedFocusEvent,
 	TargetedMouseEvent,
 	TargetedPointerEvent,
 } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useId, useRef } from "preact/hooks";
 import {
 	clampZoomTranslation,
 	classifySwipe,
@@ -37,6 +38,12 @@ import { resolveReaderStartPage } from "./offlineReader";
 function defaultZoomState(): ReaderZoomState {
 	return { region: null, scale: 1, translateX: 0, translateY: 0 };
 }
+
+/** Keyboard focus ring shared by the reader's buttons and links. */
+const FOCUS_RING =
+	"focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500";
+
+const HUD_PAGE_BUTTON = `flex h-10 w-10 items-center justify-center text-white/70 transition-colors hover:text-white focus-visible:text-white aria-disabled:pointer-events-none aria-disabled:text-white/20 ${FOCUS_RING}`;
 
 /** Outcome of the latest progress save, as far as the reader needs to know. */
 type ProgressSaveState = SaveReadingProgressResult["status"] | "unsaved";
@@ -68,7 +75,7 @@ function ReaderNotice({
 				<button
 					type="button"
 					onClick={onDismiss}
-					class="flex h-10 w-10 shrink-0 items-center justify-center text-white/80 hover:text-white"
+					class={`flex h-10 w-10 shrink-0 items-center justify-center text-white/80 hover:text-white focus-visible:text-white ${FOCUS_RING}`}
 					aria-label="Dismiss"
 				>
 					<Icon name="close" />
@@ -110,11 +117,17 @@ export function ComicReader({
 	const pageLabel = useComputed(
 		() => `${currentPage.value + 1} / ${pages.value.length}`,
 	);
+	const isFirstPage = useComputed(() => currentPage.value === 0);
+	/** No later page to turn to (also true for an empty archive). */
+	const isAtEnd = useComputed(
+		() => currentPage.value >= pages.value.length - 1,
+	);
 	const isLastPage = useComputed(
 		() =>
 			pages.value.length > 0 && currentPage.value === pages.value.length - 1,
 	);
 
+	const keyboardHelpId = useId();
 	const scrollViewportRef = useRef<HTMLDivElement>(null);
 	const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
 	const imageRefs = useRef<(HTMLImageElement | null)[]>([]);
@@ -367,7 +380,8 @@ export function ComicReader({
 	}
 
 	useEffect(() => {
-		supportsFullscreen.value = "requestFullscreen" in document.documentElement;
+		supportsFullscreen.value =
+			typeof document.documentElement.requestFullscreen === "function";
 		lastSavedPageRef.current = null;
 		saveError.value = null;
 		progressSaveIdRef.current += 1;
@@ -476,7 +490,18 @@ export function ComicReader({
 
 	useEffect(() => {
 		const handler = (e: KeyboardEvent) => {
-			if (e.key === "ArrowRight" || e.key === " ") {
+			// Leave browser/OS shortcuts (Cmd+F, Alt+Arrow…) alone.
+			if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+
+			if (e.key === " ") {
+				// Space belongs to a focused control (it activates buttons), so it
+				// only turns the page from the pages themselves or the bare document.
+				const target = e.target;
+				if (target !== scrollViewportRef.current && target !== document.body)
+					return;
+				e.preventDefault();
+				goNext();
+			} else if (e.key === "ArrowRight") {
 				e.preventDefault();
 				goNext();
 			} else if (e.key === "ArrowLeft") {
@@ -485,7 +510,7 @@ export function ComicReader({
 			} else if (e.key === "Escape") {
 				if (document.fullscreenElement) {
 					e.preventDefault();
-					void document.exitFullscreen();
+					exitFullscreen();
 				} else {
 					navigateBack();
 				}
@@ -506,15 +531,20 @@ export function ComicReader({
 	}, []);
 
 	function toggleFullscreen() {
+		if (!supportsFullscreen.value) return;
 		if (!document.fullscreenElement) {
 			document.documentElement.requestFullscreen().catch((err) => {
 				console.warn("Failed to enter fullscreen", err);
 			});
 		} else {
-			document.exitFullscreen().catch((err) => {
-				console.warn("Failed to exit fullscreen", err);
-			});
+			exitFullscreen();
 		}
+	}
+
+	function exitFullscreen() {
+		document.exitFullscreen().catch((err) => {
+			console.warn("Failed to exit fullscreen", err);
+		});
 	}
 
 	function goNext() {
@@ -541,9 +571,29 @@ export function ComicReader({
 	}
 
 	function handleViewportKeyDown(event: KeyboardEvent) {
-		if (event.key !== "Enter") return;
+		if (event.key !== "Enter" || event.target !== event.currentTarget) return;
 		event.preventDefault();
 		toggleUI();
+	}
+
+	/**
+	 * Reaching the pages by keyboard from outside the reader reveals the
+	 * controls; coming back from a control keeps the user's show/hide choice.
+	 */
+	function handleViewportFocus(event: TargetedFocusEvent<HTMLDivElement>) {
+		const viewport = event.currentTarget;
+		const from = event.relatedTarget;
+		if (from instanceof Node && viewport.parentElement?.contains(from)) return;
+		if (viewport.matches(":focus-visible")) showUI.value = true;
+	}
+
+	/**
+	 * Pressing a reader control with a pointer doesn't move focus to it, so
+	 * Space keeps turning pages and a hidden HUD bar can't stay revealed.
+	 */
+	function keepPointerFocusOnPages(event: TargetedMouseEvent<HTMLDivElement>) {
+		if (event.target instanceof Element && event.target.closest("button, a"))
+			event.preventDefault();
 	}
 
 	function handlePointerDown(event: TargetedPointerEvent<HTMLDivElement>) {
@@ -696,14 +746,27 @@ export function ComicReader({
 		? `translate3d(${zoom.value.translateX}px, ${zoom.value.translateY}px, 0) scale(${zoom.value.scale})`
 		: undefined;
 	const nextIssueReadUrl = nextIssue ? `/comic/${nextIssue.id}/read` : null;
+	const hudHiddenClass = showUI.value
+		? ""
+		: "opacity-0 has-[:focus-visible]:opacity-100";
+	const hudControlsClass = showUI.value
+		? "pointer-events-auto"
+		: "group-has-[:focus-visible]:pointer-events-auto";
 
 	return (
-		<div class="relative h-dvh w-dvw select-none bg-black">
+		// biome-ignore lint/a11y/noStaticElementInteractions: delegated focus handling for the reader's own buttons; it has no action of its own.
+		<div
+			class="relative h-dvh w-dvw select-none bg-black"
+			onMouseDown={keepPointerFocusOnPages}
+		>
 			<div
 				ref={scrollViewportRef}
 				role="application"
 				aria-label="Comic reader pages"
-				class={`flex h-full w-full snap-x snap-mandatory bg-black [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+				aria-describedby={keyboardHelpId}
+				// biome-ignore lint/a11y/noNoninteractiveTabindex: role="application" is the focus target for the page-turn and controls shortcuts.
+				tabIndex={0}
+				class={`peer flex h-full w-full snap-x outline-none snap-mandatory bg-black [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
 					isZoomed
 						? "overflow-hidden touch-none"
 						: "cursor-pointer touch-pan-x overflow-x-auto overflow-y-hidden overscroll-x-contain"
@@ -716,6 +779,7 @@ export function ComicReader({
 				onPointerUp={finishPointerGesture}
 				onPointerCancel={cancelPointerGesture}
 				onKeyDown={handleViewportKeyDown}
+				onFocus={handleViewportFocus}
 				onScroll={handleScroll}
 				style={{
 					display: "flex",
@@ -779,11 +843,25 @@ export function ComicReader({
 					);
 				})}
 			</div>
+			{/* Focus frame for the pages: an outline on the scroller itself would be painted under the page images. */}
+			<div
+				aria-hidden="true"
+				data-reader-focus-frame="true"
+				class="pointer-events-none absolute inset-0 z-10 hidden outline-2 -outline-offset-2 outline-amber-500 peer-focus-visible:block"
+			/>
+			<p id={keyboardHelpId} class="sr-only">
+				Arrow keys or Space turn pages. Enter shows or hides the controls.
+				{supportsFullscreen.value && " F toggles fullscreen."} Escape closes the
+				reader.
+			</p>
 
+			{/* Hover-only edge arrows for pointers; keyboard and assistive tech use the HUD's page buttons. */}
 			<button
 				type="button"
 				onClick={goPrev}
-				disabled={currentPage.value === 0}
+				disabled={isFirstPage.value}
+				tabIndex={-1}
+				aria-hidden="true"
 				class="pointer-events-auto absolute left-3 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center text-white/70 opacity-0 transition-opacity hover:text-white disabled:pointer-events-none disabled:opacity-0 [@media(hover:hover)]:flex [@media(hover:hover)]:hover:opacity-100"
 				aria-label="Previous page"
 			>
@@ -792,77 +870,85 @@ export function ComicReader({
 			<button
 				type="button"
 				onClick={goNext}
-				disabled={currentPage.value >= pages.value.length - 1}
+				disabled={isAtEnd.value}
+				tabIndex={-1}
+				aria-hidden="true"
 				class="pointer-events-auto absolute right-3 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center text-white/70 opacity-0 transition-opacity hover:text-white disabled:pointer-events-none disabled:opacity-0 [@media(hover:hover)]:flex [@media(hover:hover)]:hover:opacity-100"
 				aria-label="Next page"
 			>
 				<Icon name="chevron-right" />
 			</button>
 
-			{showUI.value && (
-				<>
-					<div class="pointer-events-none absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-black/80 to-transparent pb-12 pt-4">
-						<div class="pointer-events-auto flex items-center gap-4 px-4">
-							<button
-								type="button"
-								onClick={
-									supportsFullscreen.value
-										? toggleFullscreen
-										: () => {
-												showHomeScreenHint.value = !showHomeScreenHint.value;
-											}
-								}
-								class="flex h-10 w-10 items-center justify-center text-white/80 hover:text-white [@media(display-mode:standalone)]:hidden"
-								aria-label={
-									isFullscreen.value ? "Exit fullscreen" : "Enter fullscreen"
-								}
-							>
-								<Icon
-									name={isFullscreen.value ? "fullscreen-exit" : "fullscreen"}
-								/>
-							</button>
-							<button
-								type="button"
-								onClick={navigateBack}
-								class="ml-auto flex h-10 w-10 items-center justify-center text-white/80 hover:text-white"
-								aria-label="Close reader"
-							>
-								<Icon name="close" />
-							</button>
-						</div>
-					</div>
+			{/*
+			 * The HUD stays mounted so its controls remain in the tab order and
+			 * accessibility tree; while hidden, a bar reappears when it holds focus.
+			 */}
+			<div
+				class={`group pointer-events-none absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-black/80 to-transparent pb-12 pt-4 ${hudHiddenClass}`}
+			>
+				<div class={`flex items-center gap-4 px-4 ${hudControlsClass}`}>
+					<button
+						type="button"
+						onClick={
+							supportsFullscreen.value
+								? toggleFullscreen
+								: () => {
+										showHomeScreenHint.value = !showHomeScreenHint.value;
+									}
+						}
+						class={`flex h-10 w-10 items-center justify-center text-white/80 hover:text-white focus-visible:text-white [@media(display-mode:standalone)]:hidden ${FOCUS_RING}`}
+						aria-label={
+							isFullscreen.value ? "Exit fullscreen" : "Enter fullscreen"
+						}
+					>
+						<Icon
+							name={isFullscreen.value ? "fullscreen-exit" : "fullscreen"}
+						/>
+					</button>
+					<button
+						type="button"
+						onClick={navigateBack}
+						class={`ml-auto flex h-10 w-10 items-center justify-center text-white/80 hover:text-white focus-visible:text-white ${FOCUS_RING}`}
+						aria-label="Close reader"
+					>
+						<Icon name="close" />
+					</button>
+				</div>
+			</div>
 
-					<div class="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/80 to-transparent pb-4 pt-12">
-						<div class="pointer-events-auto mx-auto flex items-center justify-center gap-4 px-4">
-							<button
-								type="button"
-								onClick={goPrev}
-								disabled={currentPage.value === 0}
-								class="flex h-10 w-10 items-center justify-center text-white/70 transition-colors hover:text-white disabled:pointer-events-none disabled:text-white/20"
-								aria-label="Previous page"
-							>
-								<Icon name="chevron-left" />
-							</button>
-							<p
-								class="min-w-20 text-center text-sm font-semibold tabular-nums text-white/80"
-								aria-live="polite"
-								aria-atomic="true"
-							>
-								{pageLabel}
-							</p>
-							<button
-								type="button"
-								onClick={goNext}
-								disabled={currentPage.value >= pages.value.length - 1}
-								class="flex h-10 w-10 items-center justify-center text-white/70 transition-colors hover:text-white disabled:pointer-events-none disabled:text-white/20"
-								aria-label="Next page"
-							>
-								<Icon name="chevron-right" />
-							</button>
-						</div>
-					</div>
-				</>
-			)}
+			<div
+				class={`group pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/80 to-transparent pb-4 pt-12 ${hudHiddenClass}`}
+			>
+				<div
+					class={`mx-auto flex items-center justify-center gap-4 px-4 ${hudControlsClass}`}
+				>
+					<button
+						type="button"
+						onClick={goPrev}
+						aria-disabled={isFirstPage.value}
+						class={HUD_PAGE_BUTTON}
+						aria-label="Previous page"
+					>
+						<Icon name="chevron-left" />
+					</button>
+					<p
+						class="min-w-20 text-center text-sm font-semibold tabular-nums text-white/80"
+						aria-live="polite"
+						aria-atomic="true"
+					>
+						{pageLabel}
+					</p>
+					<button
+						type="button"
+						onClick={goNext}
+						aria-disabled={isAtEnd.value}
+						class={HUD_PAGE_BUTTON}
+						aria-label="Next page"
+					>
+						<Icon name="chevron-right" />
+					</button>
+				</div>
+			</div>
 			{nextIssue && nextIssueReadUrl && isLastPage.value && (
 				<div class="pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/90 via-black/70 to-transparent px-4 pb-5 pt-16">
 					<div class="pointer-events-auto mx-auto flex max-w-xl items-center justify-between gap-4 border-t border-slate-700 bg-black/80 px-4 py-3 backdrop-blur-sm">
@@ -881,7 +967,7 @@ export function ComicReader({
 						</div>
 						<a
 							href={nextIssueReadUrl}
-							class="shrink-0 bg-amber-500 px-4 py-2 text-xs font-bold uppercase tracking-widest text-slate-950 transition-colors hover:bg-amber-400"
+							class={`shrink-0 bg-amber-500 px-4 py-2 text-xs font-bold uppercase tracking-widest text-slate-950 transition-colors hover:bg-amber-400 ${FOCUS_RING}`}
 						>
 							Read next
 						</a>
@@ -929,7 +1015,7 @@ export function ComicReader({
 								type="button"
 								onClick={retryProgressSave}
 								disabled={isRetryingProgress.value}
-								class="flex h-10 items-center px-3 text-xs font-bold uppercase tracking-widest text-amber-500 transition-colors hover:text-amber-400 disabled:text-slate-600"
+								class={`flex h-10 items-center px-3 text-xs font-bold uppercase tracking-widest text-amber-500 transition-colors hover:text-amber-400 disabled:text-slate-600 ${FOCUS_RING}`}
 							>
 								{isRetryingProgress.value ? "Retrying…" : "Retry"}
 							</button>
@@ -952,7 +1038,7 @@ export function ComicReader({
 						onClick={() => {
 							showHomeScreenHint.value = false;
 						}}
-						class="mt-3 text-xs font-semibold text-amber-500"
+						class={`mt-3 text-xs font-semibold text-amber-500 ${FOCUS_RING}`}
 					>
 						Got it
 					</button>

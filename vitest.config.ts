@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import tailwindcss from "@tailwindcss/vite";
 import { playwright } from "@vitest/browser-playwright";
 import { configDefaults, defineConfig } from "vitest/config";
 
@@ -26,6 +27,8 @@ export default defineConfig({
 				},
 			},
 			{
+				// Lets browser tests import the app stylesheet and assert real layout.
+				plugins: [tailwindcss()],
 				resolve: {
 					dedupe: ["preact", "preact/hooks", "@preact/signals"],
 				},
