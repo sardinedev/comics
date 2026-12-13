@@ -2,16 +2,11 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { mylarDownloadIssue } from "@data/mylar/mylar";
 import { env } from "@lib/env";
-import { unzip } from "fflate";
 import sharp from "sharp";
 import { rgbaToThumbHash } from "thumbhash";
+import { archiveType, readComicPages, UNSUPPORTED_RAR } from "./comicArchive";
 
 const COVERS_DIR = path.resolve(env("COVERS_DIR") ?? "data/covers");
-
-/**
- * Image file extensions to look for in CBZ archives.
- */
-const IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp", ".gif"];
 
 /**
  * Returns the local file path for a cached cover.
@@ -92,107 +87,17 @@ export type CoverCacheResult =
 			reason: string;
 	  };
 
-/**
- * Checks if a filename is an image based on extension.
- */
-function isImageFile(filename: string): boolean {
-	const ext = path.extname(filename).toLowerCase();
-	return IMAGE_EXTENSIONS.includes(ext);
-}
-/**
- * Detects the archive type from magic bytes.
- * @param data The archive data
- * @return "zip", "rar", or "unknown"
- */
-function detectArchiveType(data: Uint8Array): "zip" | "rar" | "unknown" {
-	if (data.length < 4) return "unknown";
-
-	// ZIP: starts with "PK" (0x50 0x4B)
-	if (data[0] === 0x50 && data[1] === 0x4b) {
-		return "zip";
-	}
-
-	// RAR: starts with "Rar!" (0x52 0x61 0x72 0x21)
-	if (
-		data[0] === 0x52 &&
-		data[1] === 0x61 &&
-		data[2] === 0x72 &&
-		data[3] === 0x21
-	) {
-		return "rar";
-	}
-
-	return "unknown";
-}
-
-/**
- * Extracts the first image entry (alphabetically) from a CBZ archive payload.
- * @param archiveData Raw archive bytes expected to be ZIP-based CBZ data.
- * @returns Image bytes when extraction succeeds, otherwise null.
- */
+/** Use the same first page as the reader, falling back to remote art on failure. */
 export async function extractCoverFromCbz(
 	archiveData: Uint8Array,
 ): Promise<Uint8Array | null> {
-	// Detect archive type
-	const archiveType = detectArchiveType(archiveData);
-
-	if (archiveType === "rar") {
-		// CBR (RAR) files are not supported by this ZIP-only extraction path.
-		console.warn(
-			`Archive is CBR (RAR format) - not supported. Size: ${(archiveData.length / 1024 / 1024).toFixed(2)} MB`,
-		);
+	try {
+		const [cover] = await readComicPages(archiveData);
+		return cover[1];
+	} catch (error) {
+		console.error("Error extracting cover from CBZ:", error);
 		return null;
 	}
-
-	if (archiveType === "unknown") {
-		console.error(
-			`Unknown archive format. First bytes: ${Array.from(
-				archiveData.slice(0, 8),
-			)
-				.map((b) => b.toString(16).padStart(2, "0"))
-				.join(" ")}`,
-		);
-		// If it looks like text, show a preview
-		if (archiveData[0] < 128 && archiveData[1] < 128) {
-			const textPreview = new TextDecoder().decode(archiveData.slice(0, 200));
-			console.error(`Data looks like text: ${textPreview}`);
-		}
-		return null;
-	}
-
-	console.info(
-		`Parsing CBZ (ZIP) archive: ${(archiveData.length / 1024 / 1024).toFixed(2)} MB`,
-	);
-
-	return new Promise<Uint8Array | null>((resolve) => {
-		unzip(
-			archiveData,
-			{
-				filter: (file) =>
-					!file.name.startsWith("__MACOSX/") && isImageFile(file.name),
-			},
-			(err, entries) => {
-				if (err) {
-					console.error("Error extracting cover from CBZ:", err);
-					resolve(null);
-					return;
-				}
-
-				const sortedPaths = Object.keys(entries).sort((a, b) =>
-					a.localeCompare(b),
-				);
-				if (sortedPaths.length === 0) {
-					console.error("No image files found in CBZ archive");
-					resolve(null);
-					return;
-				}
-
-				const coverPath = sortedPaths[0];
-				console.info(`Extracted cover: ${coverPath}`);
-				resolve(entries[coverPath]);
-			},
-		);
-	});
 }
 
 /**
@@ -224,14 +129,8 @@ export async function extractCoverFromDownloadedIssue(
 		};
 	}
 
-	// Check if it's a CBR (RAR) - not supported
-	const archiveType = detectArchiveType(archiveData);
-	if (archiveType === "rar") {
-		return {
-			success: false,
-			reason:
-				"Issue is CBR format (RAR) - extraction not supported, will use ComicVine cover",
-		};
+	if (archiveType(archiveData) === "rar") {
+		return { success: false, reason: UNSUPPORTED_RAR };
 	}
 
 	// Extract the cover

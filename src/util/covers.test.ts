@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { extractPages } from "@components/ComicReader/comicReader.utils";
 import { zipSync } from "fflate";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { extractCoverFromCbz } from "./covers";
@@ -27,7 +28,7 @@ afterEach(() => {
 });
 
 describe("extractCoverFromCbz", () => {
-	test("returns the first image alphabetically", async () => {
+	test("returns the first padded page", async () => {
 		const cbz = buildCbz({
 			"002.png": PNG_BYTES,
 			"001.jpg": JPG_BYTES,
@@ -36,10 +37,42 @@ describe("extractCoverFromCbz", () => {
 		await expect(extractCoverFromCbz(cbz)).resolves.toEqual(JPG_BYTES);
 	});
 
+	test("breaks numeric and case ties consistently regardless of entry order", async () => {
+		const entries: [string, Uint8Array][] = [
+			["page2.jpg", PNG_BYTES],
+			["page02.jpg", PNG_BYTES],
+			["Page02.jpg", JPG_BYTES],
+		];
+		for (const order of [entries, entries.toReversed()]) {
+			const cbz = buildCbz(Object.fromEntries(order));
+			await expect(extractCoverFromCbz(cbz)).resolves.toEqual(JPG_BYTES);
+		}
+	});
+
+	test("uses the reader's first page as the cover even for nested, unpadded names", async () => {
+		const cbz = buildCbz({
+			"Chapter 10/1.png": PNG_BYTES,
+			"chapter 2/10.png": PNG_BYTES,
+			"chapter 2/._1.png": PNG_BYTES,
+			"chapter 2/2.JPG": JPG_BYTES,
+		});
+
+		const urls = await extractPages(cbz);
+		try {
+			const firstPage = new Uint8Array(
+				await (await fetch(urls[0])).arrayBuffer(),
+			);
+			expect(firstPage).toEqual(JPG_BYTES);
+			await expect(extractCoverFromCbz(cbz)).resolves.toEqual(firstPage);
+		} finally {
+			urls.forEach(URL.revokeObjectURL);
+		}
+	});
+
 	test("ignores metadata and non-image entries", async () => {
 		const cbz = buildCbz({
 			"ComicInfo.xml": new TextEncoder().encode("<xml/>"),
-			"__MACOSX/._001.png": PNG_BYTES,
+			"__MACOSX/._001.png": JPG_BYTES,
 			"001.png": PNG_BYTES,
 		});
 
@@ -54,11 +87,18 @@ describe("extractCoverFromCbz", () => {
 		await expect(extractCoverFromCbz(cbz)).resolves.toBeNull();
 	});
 
-	test("returns null for corrupt archives", async () => {
-		await expect(
-			extractCoverFromCbz(new Uint8Array([1, 2, 3, 4])),
-		).resolves.toBeNull();
-	});
+	test.each([
+		[0x52, 0x61, 0x72, 0x21],
+		[0x50, 0x4b, 0x03, 0x04],
+		[1, 2, 3, 4],
+	])(
+		"returns null for unsupported or corrupt archives (%i)",
+		async (...bytes) => {
+			await expect(
+				extractCoverFromCbz(new Uint8Array(bytes)),
+			).resolves.toBeNull();
+		},
+	);
 });
 
 describe("configured covers directory", () => {

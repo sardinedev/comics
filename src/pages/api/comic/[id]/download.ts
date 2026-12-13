@@ -1,5 +1,6 @@
 import { getIssue } from "@data/elastic/queries";
 import { mylarDownloadIssue } from "@data/mylar/mylar";
+import { archiveType, CORRUPT_ZIP, UNSUPPORTED_RAR } from "@util/comicArchive";
 import type { APIRoute } from "astro";
 
 export const GET: APIRoute = async ({ params }) => {
@@ -48,15 +49,22 @@ export const GET: APIRoute = async ({ params }) => {
 		);
 	}
 
-	// Validate ZIP magic bytes (0x50 0x4B = "PK")
-	if (data.length < 4 || data[0] !== 0x50 || data[1] !== 0x4b) {
-		return new Response(
-			JSON.stringify({ error: "Unsupported archive format" }),
-			{
-				status: 415,
-				headers: { "Content-Type": "application/json" },
-			},
-		);
+	const format = archiveType(data);
+	if (format !== "zip") {
+		const error =
+			format === "rar"
+				? UNSUPPORTED_RAR
+				: "Unsupported archive format. Use a CBZ (ZIP) copy of this issue.";
+		return new Response(JSON.stringify({ error }), {
+			status: 415,
+			headers: { "Content-Type": "application/json" },
+		});
+	}
+	if (data.length < 4) {
+		return new Response(JSON.stringify({ error: CORRUPT_ZIP }), {
+			status: 422,
+			headers: { "Content-Type": "application/json" },
+		});
 	}
 
 	const body = new Uint8Array(data).buffer;

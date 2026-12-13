@@ -1,4 +1,5 @@
 import { env } from "@lib/env";
+import { archiveType } from "@util/comicArchive";
 import type {
 	MylarComicWithIssues,
 	MylarHistoryItem,
@@ -257,15 +258,8 @@ export async function mylarDownloadIssue(
 			DOWNLOAD_TIMEOUT_MS,
 		);
 
-		// ZIP (CBZ) starts with "PK", RAR (CBR) starts with "Rar!".
-		const isZip = data[0] === 0x50 && data[1] === 0x4b;
-		const isRar =
-			data[0] === 0x52 &&
-			data[1] === 0x61 &&
-			data[2] === 0x72 &&
-			data[3] === 0x21;
-
-		if (isRar) {
+		const format = archiveType(data);
+		if (format === "rar") {
 			console.warn(
 				`Issue ${issueId} is CBR (RAR format): ${(data.length / 1024 / 1024).toFixed(2)} MB - ` +
 					`RAR extraction not supported, will use fallback cover`,
@@ -273,7 +267,7 @@ export async function mylarDownloadIssue(
 			return data;
 		}
 
-		if (!isZip) {
+		if (format !== "zip") {
 			console.error("Mylar downloadIssue: invalid archive");
 			return null;
 		}
