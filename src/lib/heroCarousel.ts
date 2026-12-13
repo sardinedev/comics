@@ -40,14 +40,27 @@ function initHeroCarousel(root: HTMLElement): () => void {
 	};
 	setActive(0);
 
+	// Slide a control click is scrolling to. Until it arrives, the observer's
+	// reports for slides scrolled past are ignored so further clicks advance
+	// from the target rather than from wherever the smooth scroll is.
+	let pending: number | null = null;
 	const scrollToSlide = (index: number) => {
 		const slide = slides[index];
 		if (!slide) return;
-		// Track the target now so rapid clicks advance from it, not from
-		// wherever the smooth scroll currently is.
+		pending = index === current ? null : index;
 		setActive(index);
 		track.scrollTo({ left: slide.offsetLeft });
 	};
+	// A finished or user-interrupted scroll hands control back to the observer.
+	for (const type of ["scrollend", "pointerdown", "wheel"]) {
+		track.addEventListener(
+			type,
+			() => {
+				pending = null;
+			},
+			{ signal, passive: true },
+		);
+	}
 
 	for (const dot of dots) {
 		dot.addEventListener(
@@ -70,10 +83,12 @@ function initHeroCarousel(root: HTMLElement): () => void {
 	const observer = new IntersectionObserver(
 		(entries) => {
 			for (const entry of entries) {
-				if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
-					const target = entry.target as HTMLElement;
-					setActive(Number(target.dataset.slideIndex ?? "0"));
-				}
+				if (!entry.isIntersecting || entry.intersectionRatio < 0.5) continue;
+				const target = entry.target as HTMLElement;
+				const index = Number(target.dataset.slideIndex ?? "0");
+				if (pending !== null && index !== pending) continue;
+				pending = null;
+				setActive(index);
 			}
 		},
 		{ root: track, threshold: [0.5, 0.75] },
