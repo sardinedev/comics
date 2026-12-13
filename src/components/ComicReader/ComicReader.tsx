@@ -1,8 +1,15 @@
 import { Icon } from "@components/Icon/Icon";
-import { saveReadingProgress } from "@lib/offline/progress-sync";
+import {
+	type SaveReadingProgressResult,
+	saveReadingProgress,
+} from "@lib/offline/progress-sync";
 import { isQuotaExceededError } from "@lib/offline/storage";
 import { useComputed, useSignal } from "@preact/signals";
-import type { TargetedMouseEvent, TargetedPointerEvent } from "preact";
+import type {
+	ComponentChildren,
+	TargetedMouseEvent,
+	TargetedPointerEvent,
+} from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import {
 	clampZoomTranslation,
@@ -31,6 +38,46 @@ function defaultZoomState(): ReaderZoomState {
 	return { region: null, scale: 1, translateX: 0, translateY: 0 };
 }
 
+/** Outcome of the latest progress save, as far as the reader needs to know. */
+type ProgressSaveState = SaveReadingProgressResult["status"] | "unsaved";
+
+/** A dismissible, non-blocking notice shown over the reader. */
+function ReaderNotice({
+	role,
+	children,
+	action,
+	onDismiss,
+}: {
+	role: "status" | "alert";
+	children: ComponentChildren;
+	action?: ComponentChildren;
+	onDismiss: () => void;
+}) {
+	return (
+		<div
+			role={role}
+			class="pointer-events-auto mx-auto flex w-full max-w-xl items-center justify-between gap-2 border-b border-slate-700 bg-black/80 py-1 pl-4 pr-1 backdrop-blur-sm"
+		>
+			<p
+				class={`text-sm ${role === "alert" ? "text-red-400" : "text-slate-300"}`}
+			>
+				{children}
+			</p>
+			<div class="flex shrink-0 items-center">
+				{action}
+				<button
+					type="button"
+					onClick={onDismiss}
+					class="flex h-10 w-10 shrink-0 items-center justify-center text-white/80 hover:text-white"
+					aria-label="Dismiss"
+				>
+					<Icon name="close" />
+				</button>
+			</div>
+		</div>
+	);
+}
+
 export function ComicReader({
 	issueId,
 	initialPage,
@@ -44,6 +91,9 @@ export function ComicReader({
 	const downloadProgress = useSignal(0);
 	const error = useSignal<string | null>(null);
 	const saveError = useSignal<string | null>(null);
+	const progressSaveState = useSignal<ProgressSaveState>("queued");
+	const progressNoticeDismissed = useSignal(false);
+	const isRetryingProgress = useSignal(false);
 	const imageMetrics = useSignal<ImageMetrics | null>(null);
 	const isFullscreen = useSignal(false);
 	const isPanning = useSignal(false);
@@ -70,6 +120,8 @@ export function ComicReader({
 	const imageRefs = useRef<(HTMLImageElement | null)[]>([]);
 
 	const lastSavedPageRef = useRef<number | null>(null);
+	/** Identifies the newest save so slower, older responses are ignored. */
+	const progressSaveIdRef = useRef(0);
 	const activeGestureRef = useRef<ActiveGesture | null>(null);
 	const lastTapRef = useRef<GesturePoint | null>(null);
 	const pendingTapTimeoutRef = useRef<number | null>(null);
@@ -77,22 +129,48 @@ export function ComicReader({
 	const suppressClickRef = useRef(false);
 	const suppressClickTimeoutRef = useRef<number | null>(null);
 
-	/** Saves the current page locally; saving also syncs it when online. */
+	/** A dismissed notice stays hidden until the save outcome changes. */
+	function setProgressSaveState(state: ProgressSaveState) {
+		if (progressSaveState.value === state) return;
+		progressSaveState.value = state;
+		progressNoticeDismissed.value = false;
+	}
+
+	/**
+	 * Saves the current page locally; saving also syncs it when online. If this
+	 * device can't store it, it is saved online only, and a failure leaves the
+	 * page unsaved so the next page turn (or Retry) tries again.
+	 */
 	function persistProgress() {
 		if (pages.value.length === 0) return;
 		if (lastSavedPageRef.current === currentPage.value) return;
 		const savingPage = currentPage.value;
+		const saveId = ++progressSaveIdRef.current;
 		lastSavedPageRef.current = savingPage;
 		saveReadingProgress({
 			issueId,
 			currentPage: savingPage + 1,
 			totalPages: pages.value.length,
-		}).catch(() => {
-			// Reading remains usable when best-effort storage is unavailable.
-			if (lastSavedPageRef.current === savingPage) {
+		}).then(
+			(result) => {
+				if (saveId !== progressSaveIdRef.current) return;
+				isRetryingProgress.value = false;
+				setProgressSaveState(result.status);
+			},
+			(saveFailure) => {
+				// A newer save replaced this one and owns the outcome.
+				if (saveId !== progressSaveIdRef.current) return;
+				console.warn("[reader] Could not save reading progress", saveFailure);
 				lastSavedPageRef.current = null;
-			}
-		});
+				isRetryingProgress.value = false;
+				setProgressSaveState("unsaved");
+			},
+		);
+	}
+
+	function retryProgressSave() {
+		isRetryingProgress.value = true;
+		persistProgress();
 	}
 
 	function clearPendingTap() {
@@ -292,6 +370,9 @@ export function ComicReader({
 		supportsFullscreen.value = "requestFullscreen" in document.documentElement;
 		lastSavedPageRef.current = null;
 		saveError.value = null;
+		progressSaveIdRef.current += 1;
+		isRetryingProgress.value = false;
+		setProgressSaveState("queued");
 
 		let cancelled = false;
 		let createdUrls: string[] = [];
@@ -607,6 +688,9 @@ export function ComicReader({
 		);
 	}
 
+	const progressNotice = progressNoticeDismissed.value
+		? null
+		: progressSaveState.value;
 	const isZoomed = !!zoom.value.region;
 	const currentImageTransform = zoom.value.region
 		? `translate3d(${zoom.value.translateX}px, ${zoom.value.translateY}px, 0) scale(${zoom.value.scale})`
@@ -813,26 +897,48 @@ export function ComicReader({
 					</div>
 				</div>
 			)}
-			{saveError.value && (
-				<div
-					class="pointer-events-none absolute inset-x-0 top-16 z-30 px-4"
-					role="status"
-				>
-					<div class="pointer-events-auto mx-auto flex max-w-xl items-center justify-between gap-2 border-b border-slate-700 bg-black/80 py-1 pl-4 pr-1 backdrop-blur-sm">
-						<p class="text-sm text-slate-300">{saveError.value}</p>
-						<button
-							type="button"
-							onClick={() => {
-								saveError.value = null;
-							}}
-							class="flex h-10 w-10 shrink-0 items-center justify-center text-white/80 hover:text-white"
-							aria-label="Dismiss"
-						>
-							<Icon name="close" />
-						</button>
-					</div>
-				</div>
-			)}
+			<div class="pointer-events-none absolute inset-x-0 top-16 z-30 flex flex-col gap-2 px-4">
+				{saveError.value && (
+					<ReaderNotice
+						role="status"
+						onDismiss={() => {
+							saveError.value = null;
+						}}
+					>
+						{saveError.value}
+					</ReaderNotice>
+				)}
+				{progressNotice === "saved-online" && (
+					<ReaderNotice
+						role="status"
+						onDismiss={() => {
+							progressNoticeDismissed.value = true;
+						}}
+					>
+						This device can’t store your place, so it’s saved online only.
+					</ReaderNotice>
+				)}
+				{progressNotice === "unsaved" && (
+					<ReaderNotice
+						role="alert"
+						onDismiss={() => {
+							progressNoticeDismissed.value = true;
+						}}
+						action={
+							<button
+								type="button"
+								onClick={retryProgressSave}
+								disabled={isRetryingProgress.value}
+								class="flex h-10 items-center px-3 text-xs font-bold uppercase tracking-widest text-amber-500 transition-colors hover:text-amber-400 disabled:text-slate-600"
+							>
+								{isRetryingProgress.value ? "Retrying…" : "Retry"}
+							</button>
+						}
+					>
+						Your place couldn’t be saved. Retry, or turn the page to try again.
+					</ReaderNotice>
+				)}
+			</div>
 			{showHomeScreenHint.value && (
 				<div class="pointer-events-auto absolute inset-x-4 bottom-16 z-30 rounded-xl bg-slate-900/95 p-4 shadow-xl">
 					<p class="mb-1 text-sm font-semibold text-white">Fullscreen on iOS</p>
