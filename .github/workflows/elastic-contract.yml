@@ -1,0 +1,57 @@
+name: Elasticsearch contract tests
+
+# Separate from ci.yml so the fast PR checks never wait on (or flake with) a
+# real Elasticsearch. Runs only when code the contract suite exercises changes,
+# or on demand.
+on:
+  pull_request:
+    paths:
+      - "src/data/**"
+      - "src/lib/**"
+      - "tests/elastic/**"
+      - "vitest.config.ts"
+      - "vitest.elastic.config.ts"
+      - "tsconfig.json"
+      - ".nvmrc"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/elastic-contract.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    name: Elasticsearch contract tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # Start early so the JVM boots while Node and dependencies install.
+      - name: Start disposable Elasticsearch
+        run: docker compose -f tests/elastic/docker-compose.yml up -d
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Wait for Elasticsearch
+        run: npm run test:elastic:up
+
+      - name: Run contract tests
+        run: npm run test:elastic
+
+      - name: Elasticsearch logs on failure
+        if: failure()
+        run: docker compose -f tests/elastic/docker-compose.yml logs --tail 200
+
+      - name: Stop Elasticsearch
+        if: always()
+        run: npm run test:elastic:down

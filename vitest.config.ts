@@ -5,7 +5,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 
 const srcRoot = fileURLToPath(new URL("src/", import.meta.url));
 
-const aliases = [
+export const aliases = [
 	{ find: /^@components\/(.*)/, replacement: `${srcRoot}components/$1` },
 	{ find: /^@layouts\/(.*)/, replacement: `${srcRoot}layouts/$1` },
 	{ find: /^@util\/(.*)/, replacement: `${srcRoot}util/$1` },
@@ -32,7 +32,12 @@ export default defineConfig({
 					name: "node",
 					environment: "node",
 					include: ["{src,tests}/**/*.test.ts"],
-					exclude: [...configDefaults.exclude, "**/*.browser.test.{ts,tsx}"],
+					exclude: [
+						...configDefaults.exclude,
+						"**/*.browser.test.{ts,tsx}",
+						// Needs a disposable Elasticsearch; run with `npm run test:elastic`.
+						"**/*.elastic.test.ts",
+					],
 				},
 			},
 			{
