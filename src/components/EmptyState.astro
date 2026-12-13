@@ -1,0 +1,38 @@
+---
+/**
+ * A flat page band explaining why there is nothing to show, with next steps.
+ * The first action is the primary one.
+ */
+import EyebrowLabel from "@components/EyebrowLabel.astro";
+
+type Props = {
+	eyebrow: string;
+	title: string;
+	actions: { href: string; label: string }[];
+};
+
+const { eyebrow, title, actions } = Astro.props;
+---
+
+<section class="border-b border-slate-800 py-16" data-empty-state>
+	<EyebrowLabel class="mb-3">{eyebrow}</EyebrowLabel>
+	<h2 class="text-2xl tracking-tight text-white">{title}</h2>
+	<p class="mt-3 max-w-md text-sm leading-relaxed text-slate-300">
+		<slot />
+	</p>
+	<div class="mt-6 flex flex-wrap gap-3">
+		{actions.map(({ href, label }, index) => (
+			<a
+				href={href}
+				class:list={[
+					"flex h-12 items-center text-xs font-bold uppercase tracking-widest transition-colors",
+					index === 0
+						? "bg-amber-500 px-5 text-slate-900 hover:bg-amber-400 active:bg-amber-600"
+						: "border border-slate-700 bg-slate-800 px-3 text-slate-300 hover:border-amber-500 hover:text-amber-500",
+				]}
+			>
+				{label}
+			</a>
+		))}
+	</div>
+</section>

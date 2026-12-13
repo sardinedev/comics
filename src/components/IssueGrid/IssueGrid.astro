@@ -1,6 +1,7 @@
 ---
 import ActiveFilters from "@components/ActiveFilters.astro";
 import CoverGrid from "@components/CoverGrid.astro";
+import PageCount from "@components/PageCount.astro";
 import SortControls from "@components/SortControls.astro";
 import PageNavigator from "../PageNavigator.astro";
 import styles from "./IssueGrid.module.css";
@@ -11,13 +12,11 @@ type Props = {
 };
 
 const { currentPage, totalNumberOfPages } = Astro.props;
+const isEmpty = totalNumberOfPages < 1;
 ---
 
 <section class={`${styles.util} mb-6 flex items-center justify-between`}>
-	<p class="text-xs text-slate-500">
-		Page <span class="font-semibold text-slate-300">{currentPage}</span> of{" "}
-		<span class="font-semibold text-slate-300">{totalNumberOfPages || 1}</span>
-	</p>
+	<PageCount currentPage={currentPage} totalPages={totalNumberOfPages} />
 	<div class="flex items-center gap-2">
 		<slot name="toolbar" />
 		<SortControls />
@@ -26,9 +25,13 @@ const { currentPage, totalNumberOfPages } = Astro.props;
 
 <ActiveFilters />
 
-<CoverGrid>
-	<slot />
-</CoverGrid>
+{isEmpty ? (
+	<slot name="empty" />
+) : (
+	<CoverGrid>
+		<slot />
+	</CoverGrid>
+)}
 
 {totalNumberOfPages > 1 && (
 	<PageNavigator numberOfPages={totalNumberOfPages} currentPage={currentPage} />

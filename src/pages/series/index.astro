@@ -1,12 +1,18 @@
 ---
 import CoverLeaf from "@components/CoverLeaf/CoverLeaf.astro";
+import EmptyState from "@components/EmptyState.astro";
 import EyebrowLabel from "@components/EyebrowLabel.astro";
 import FilterControls from "@components/FilterControls.astro";
 import IssueGrid from "@components/IssueGrid/IssueGrid.astro";
 import PageHeading from "@components/PageHeading.astro";
 import { getAllSeries, getSeriesFilterOptions } from "@data/elastic/queries";
 import Layout from "@layouts/Layout.astro";
-import { BROWSE_PAGE_SIZE, browseParams } from "@lib/browsing";
+import {
+	BROWSE_PAGE_SIZE,
+	browseParams,
+	clearFiltersUrl,
+	hasActiveFilters,
+} from "@lib/browsing";
 
 const { page, sort, filters } = browseParams(Astro.url.searchParams);
 
@@ -14,6 +20,26 @@ const [series, filterOptions] = await Promise.all([
 	getAllSeries(page, BROWSE_PAGE_SIZE, sort, filters),
 	getSeriesFilterOptions(),
 ]);
+const emptyState = hasActiveFilters(filters)
+	? {
+			props: {
+				eyebrow: "No matches",
+				title: "No series match these filters",
+				actions: [
+					{ href: clearFiltersUrl(Astro.url), label: "Clear filters" },
+					{ href: "/search", label: "Search series" },
+				],
+			},
+			body: "Remove a filter above, or clear them all to see every series in your library.",
+		}
+	: {
+			props: {
+				eyebrow: "Your library",
+				title: "No series yet",
+				actions: [{ href: "/search", label: "Search for a series" }],
+			},
+			body: "Search for a series and add it to your library from its page. It appears here after the next library sync.",
+		};
 ---
 
 <Layout title="Series">
@@ -24,6 +50,10 @@ const [series, filterOptions] = await Promise.all([
 
 	<IssueGrid currentPage={series.page} totalNumberOfPages={series.totalPages}>
 		<FilterControls slot="toolbar" filterOptions={filterOptions} />
+
+		<EmptyState slot="empty" {...emptyState.props}
+			>{emptyState.body}</EmptyState
+		>
 
 		{series.items.map((s) => (
 			<CoverLeaf
