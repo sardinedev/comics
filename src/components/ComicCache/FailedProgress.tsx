@@ -96,7 +96,7 @@ export function FailedProgress() {
 							>
 								{title}
 							</a>
-							<p class="mt-2 text-[10px] font-bold uppercase tracking-widest text-slate-600">
+							<p class="mt-2 text-[10px] font-bold uppercase tracking-widest text-slate-400">
 								Page {record.currentPage}
 								{record.totalPages ? ` of ${record.totalPages}` : ""}
 								{record.lastError ? ` · ${record.lastError}` : ""}

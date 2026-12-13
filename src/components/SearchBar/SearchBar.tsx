@@ -108,7 +108,7 @@ function ResultItem({
 				<p class="truncate text-sm font-bold leading-tight text-white">
 					{name}
 				</p>
-				<p class="truncate text-xs text-slate-500">{meta}</p>
+				<p class="truncate text-xs text-slate-400">{meta}</p>
 			</div>
 			<div
 				aria-hidden="true"
@@ -134,7 +134,7 @@ function SectionLabel({
 }) {
 	return (
 		<div class="flex items-center gap-2 border-b border-slate-800 px-4 py-2">
-			<span class="text-[10px] font-bold uppercase tracking-widest text-slate-600">
+			<span class="text-[10px] font-bold uppercase tracking-widest text-slate-400">
 				{children}
 			</span>
 			{loading && (
@@ -408,9 +408,9 @@ export function SearchBar({
 							setQuery((event.target as HTMLInputElement).value)
 						}
 						onKeyDown={onKeyDown}
-						class="h-14 flex-1 bg-transparent text-base text-white placeholder-slate-500 outline-none sm:text-sm"
+						class="h-14 flex-1 bg-transparent text-base text-white placeholder-slate-400 outline-none sm:text-sm"
 					/>
-					<kbd class="mr-4 hidden flex-shrink-0 rounded border border-slate-700 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 sm:block">
+					<kbd class="mr-4 hidden flex-shrink-0 rounded border border-slate-700 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-widest text-slate-400 sm:block">
 						Esc
 					</kbd>
 					<button
@@ -530,7 +530,7 @@ export function SearchBar({
 				)}
 
 				{query.trim() && loading && !hasAnyResults && (
-					<p role="status" class="px-4 py-4 text-xs text-slate-500">
+					<p role="status" class="px-4 py-4 text-xs text-slate-400">
 						Searching…
 					</p>
 				)}
@@ -540,7 +540,7 @@ export function SearchBar({
 					!hasAnyResults &&
 					!error &&
 					!allOnlineFailed && (
-						<p role="status" class="px-4 py-4 text-xs text-slate-500">
+						<p role="status" class="px-4 py-4 text-xs text-slate-400">
 							{emptyLabel} for <span class="text-slate-300">"{query}"</span>
 						</p>
 					)}

@@ -1,5 +1,6 @@
 ---
 import { Image } from "astro:assets";
+import Breadcrumbs from "@components/Breadcrumbs.astro";
 import EyebrowLabel from "@components/EyebrowLabel.astro";
 import PageHeading from "@components/PageHeading.astro";
 import SubHeading from "@components/SubHeading.astro";
@@ -54,24 +55,13 @@ if (issue.issue_cover_thumb_hash) {
 ---
 
 <Layout title={`${issue.series_name} #${issue.issue_number}`}>
-	<!-- Breadcrumb -->
-	<nav
-		class="mb-8 flex items-center gap-2 text-xs font-bold uppercase tracking-widest"
-	>
-		<a
-			href="/series"
-			class="text-slate-500 hover:text-amber-500 transition-colors"
-			>Series</a
-		>
-		<span class="text-slate-700">/</span>
-		<a
-			href={`/series/${issue.series_id}`}
-			class="text-slate-500 hover:text-amber-500 transition-colors"
-			>{issue.series_name}</a
-		>
-		<span class="text-slate-700">/</span>
-		<span class="text-slate-400">#{issue.issue_number}</span>
-	</nav>
+	<Breadcrumbs
+		crumbs={[
+			{ title: "Series", url: "/series" },
+			{ title: issue.series_name, url: `/series/${issue.series_id}` },
+			{ title: `#${issue.issue_number}` },
+		]}
+	/>
 
 	<div class={styles["issue-layout"]}>
 		<!-- Title -->
@@ -81,7 +71,7 @@ if (issue.issue_cover_thumb_hash) {
 				{issue.issue_name ? (
 					<>
 						{issue.issue_name}
-						<span class="ml-3 text-2xl font-bold text-slate-600">
+						<span class="ml-3 text-2xl font-bold text-slate-500">
 							#{issue.issue_number}
 						</span>
 					</>
@@ -100,14 +90,14 @@ if (issue.issue_cover_thumb_hash) {
 				</span>
 				{pct !== null && (
 					<div class="flex flex-col gap-1">
-						<div class="flex justify-between text-xs text-slate-600">
+						<div class="flex justify-between text-xs text-slate-400">
 							<span class="uppercase tracking-widest">Progress</span>
 							<span class="font-semibold text-amber-500">{pct}%</span>
 						</div>
 						<div class="h-1 overflow-hidden bg-slate-800">
 							<div class="h-full bg-amber-500" style={`width: ${pct}%`} />
 						</div>
-						<p class="text-xs text-slate-600">
+						<p class="text-xs text-slate-400">
 							Page {issue.current_page} of {issue.issue_page_count}
 						</p>
 					</div>
@@ -124,14 +114,14 @@ if (issue.issue_cover_thumb_hash) {
 			</span>
 			{pct !== null && (
 				<div class="flex flex-col gap-1">
-					<div class="flex justify-between text-xs text-slate-600">
+					<div class="flex justify-between text-xs text-slate-400">
 						<span class="uppercase tracking-widest">Progress</span>
 						<span class="font-semibold text-amber-500">{pct}%</span>
 					</div>
 					<div class="h-1 overflow-hidden bg-slate-800">
 						<div class="h-full bg-amber-500" style={`width: ${pct}%`} />
 					</div>
-					<p class="text-xs text-slate-600">
+					<p class="text-xs text-slate-400">
 						Page {issue.current_page} of {issue.issue_page_count}
 					</p>
 				</div>
@@ -211,7 +201,7 @@ if (issue.issue_cover_thumb_hash) {
 		>
 			{issue.issue_date && (
 				<div class="flex justify-between">
-					<dt class="text-xs uppercase tracking-widest text-slate-600">
+					<dt class="text-xs uppercase tracking-widest text-slate-400">
 						Released
 					</dt>
 					<dd class="text-xs font-semibold text-slate-300">
@@ -221,7 +211,7 @@ if (issue.issue_cover_thumb_hash) {
 			)}
 			{issue.issue_page_count && (
 				<div class="flex justify-between">
-					<dt class="text-xs uppercase tracking-widest text-slate-600">
+					<dt class="text-xs uppercase tracking-widest text-slate-400">
 						Pages
 					</dt>
 					<dd class="text-xs font-semibold text-slate-300">
@@ -231,7 +221,7 @@ if (issue.issue_cover_thumb_hash) {
 			)}
 			{issue.series_publisher && (
 				<div class="flex justify-between">
-					<dt class="text-xs uppercase tracking-widest text-slate-600">
+					<dt class="text-xs uppercase tracking-widest text-slate-400">
 						Publisher
 					</dt>
 					<dd class="text-xs font-semibold text-slate-300">
@@ -259,7 +249,7 @@ if (issue.issue_cover_thumb_hash) {
 				<dl class="grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-3">
 					{creators.map(({ label, names }) => (
 						<div class="flex flex-col gap-1">
-							<dt class="text-[10px] font-bold uppercase tracking-widest text-slate-600">
+							<dt class="text-[10px] font-bold uppercase tracking-widest text-slate-400">
 								{label}
 							</dt>
 							{names.map((name) => (

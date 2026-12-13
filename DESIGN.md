@@ -19,8 +19,9 @@ border-strong: "#334155"
 text-primary: "#FFFFFF"
 text-secondary: "#CBD5E1"
 text-control: "#94A3B8"
-text-muted: "#64748B"
-text-subtle: "#475569"
+text-muted: "#94A3B8"
+text-subtle: "#64748B"
+text-decorative: "#334155"
 text-disabled: "#334155"
 overlay: "#000000"
 error: "#F87171"
@@ -191,8 +192,13 @@ metadata:
 textColor: "{colors.text-muted}"
 typography: "{typography.label-md}"
 metadata-subtle:
-textColor: "{colors.text-subtle}"
+textColor: "{colors.text-muted}"
 typography: "{typography.label-micro}"
+heading-number:
+textColor: "{colors.text-subtle}"
+typography: "{typography.headline-md}"
+separator-glyph:
+textColor: "{colors.text-decorative}"
 disabled-control:
 textColor: "{colors.text-disabled}"
 typography: "{typography.label-md}"
@@ -338,7 +344,19 @@ The palette is dominated by dark slate and near-black surfaces. The main backgro
 
 Amber #F59E0B is the primary action and state color. Use it for reading progress, active filters, active pagination, section eyebrows, primary buttons, and the most important hover states. The hover value #FBBF24 should feel like a small flash of light, not a new brand color.
 
-Text is high contrast but tiered: #FFFFFF for titles and core labels, #CBD5E1 for readable body content, #94A3B8 for icon-button and command text, #64748B for metadata, #475569 for quiet labels, and #334155 for disabled controls. The warm-to-magenta brand colors are supporting identity colors for the mark only; they should not replace amber as the product interaction color.
+Text is high contrast but tiered: #FFFFFF for titles and core labels, #CBD5E1 for readable body content, and #94A3B8 for icon-button and command text, metadata, field labels, counts, and status messages. Below that, color only marks text that does not carry meaning on its own: #64748B is reserved for large secondary text such as the issue number beside a heading, #334155 for decorative separator glyphs and disabled controls (some disabled states use #475569).
+
+Every piece of meaningful text must reach 4.5:1 against the surface it sits on (3:1 for large text of at least 24px, or 18.66px bold). Measured against the dark surfaces:
+
+| Text    | on #020617 | on #0F172A | on #1E293B |
+| ------- | ---------- | ---------- | ---------- |
+| #CBD5E1 | 13.59:1    | 12.02:1    | 9.85:1     |
+| #94A3B8 | 7.87:1     | 6.96:1     | 5.71:1     |
+| #64748B | 4.24:1     | 3.75:1     | 3.07:1     |
+| #475569 | 2.66:1     | 2.36:1     | 1.93:1     |
+| #334155 | 1.95:1     | 1.72:1     | 1.41:1     |
+
+This makes #94A3B8 the quietest value allowed for small meaningful text. Never use #64748B or anything darker for small labels, metadata, placeholders, or status copy. Separator glyphs stay #334155 and are hidden from assistive technology with `aria-hidden="true"`; disabled controls are exempt from the minimum but must not be the only way information is conveyed. Over the home hero's cover-art wash, body copy and secondary heading text use #CBD5E1, because the wash can lighten the surface well beyond #0F172A. The warm-to-magenta brand colors are supporting identity colors for the mark only; they should not replace amber as the product interaction color.
 
 ## Typography
 

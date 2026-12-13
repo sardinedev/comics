@@ -207,7 +207,7 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 					class="absolute right-0 top-full z-30 mt-2 flex w-80 max-w-[calc(100vw-2rem)] flex-col border-t-2 border-amber-500 bg-slate-900 shadow-xl shadow-black/40"
 				>
 					<div class="flex flex-col gap-2 border-b border-slate-800 p-4">
-						<span class="text-[10px] font-bold uppercase tracking-widest text-slate-600">
+						<span class="text-[10px] font-bold uppercase tracking-widest text-slate-400">
 							Cache
 						</span>
 						<fieldset
@@ -216,7 +216,7 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 									? "Cache status unknown"
 									: `${cachedCount} of ${downloadedIssues.length} downloaded`
 							}
-							class="m-0 flex min-w-0 items-center gap-2 border-0 p-0 text-xs font-bold uppercase tracking-widest text-slate-500"
+							class="m-0 flex min-w-0 items-center gap-2 border-0 p-0 text-xs font-bold uppercase tracking-widest text-slate-400"
 						>
 							{phase === "checking" ? (
 								<span>Checking cache</span>
@@ -237,14 +237,14 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 					<div class="flex flex-col p-2">
 						<button
 							type="button"
-							class="flex min-h-12 w-full items-center gap-3 px-3 py-3 text-left text-xs font-bold uppercase tracking-widest text-slate-300 transition-colors hover:bg-slate-800 hover:text-amber-500 disabled:cursor-not-allowed disabled:text-slate-600 disabled:hover:bg-transparent disabled:hover:text-slate-600"
+							class="group flex min-h-12 w-full items-center gap-3 px-3 py-3 text-left text-xs font-bold uppercase tracking-widest text-slate-300 transition-colors hover:bg-slate-800 hover:text-amber-500 disabled:cursor-not-allowed disabled:text-slate-600 disabled:hover:bg-transparent disabled:hover:text-slate-600"
 							disabled={!canRunAction}
 							onClick={runAction}
 						>
 							<Icon name="sync" class="h-4 w-4 shrink-0" />
 							<span class="flex flex-col gap-1">
 								<span>{actionCopy.label}</span>
-								<span class="text-[10px] font-bold uppercase tracking-widest text-slate-600">
+								<span class="text-[10px] font-bold uppercase tracking-widest text-slate-400 group-disabled:text-slate-600">
 									{actionCopy.detail}
 								</span>
 							</span>
@@ -268,7 +268,7 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 							aria-live="polite"
 							class="flex flex-col gap-2 border-t border-slate-800 p-4"
 						>
-							<div class="flex flex-wrap justify-between gap-2 text-xs text-slate-500">
+							<div class="flex flex-wrap justify-between gap-2 text-xs text-slate-400">
 								<span class="truncate font-semibold text-slate-300">
 									{activeIssue
 										? formatIssueLabel(activeIssue)

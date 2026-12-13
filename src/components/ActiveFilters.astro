@@ -35,7 +35,7 @@ for (const [key, display, val] of [
 	class="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-800 pb-4"
 >
 	<div class="flex items-center gap-2">
-		<span class="text-xs uppercase tracking-widest text-slate-600"
+		<span class="text-xs uppercase tracking-widest text-slate-400"
 			>Sorted by</span
 		>
 		{sortLabel ? (
@@ -51,7 +51,12 @@ for (const [key, display, val] of [
 
 	{activeFilters.length > 0 && (
 		<div class="flex flex-wrap items-center gap-2">
-			<span class="text-xs uppercase tracking-widest text-slate-600">·</span>
+			<span
+				class="text-xs uppercase tracking-widest text-slate-700"
+				aria-hidden="true"
+			>
+				·
+			</span>
 			{activeFilters.map(({ label, clearUrl }) => (
 				<a
 					href={clearUrl}

@@ -55,7 +55,7 @@ const filtered = hasActiveFilters(filters);
 				name="q"
 				value={q}
 				placeholder="Search series…"
-				class="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-slate-500 focus:outline-none"
+				class="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white placeholder:text-slate-400 focus:border-slate-500 focus:outline-none"
 			>
 			<button
 				type="submit"
@@ -67,7 +67,7 @@ const filtered = hasActiveFilters(filters);
 	</div>
 
 	{q && q.length < 2 && (
-		<p class="text-sm text-slate-500">
+		<p class="text-sm text-slate-400">
 			Query too short — enter at least 2 characters.
 		</p>
 	)}
@@ -122,7 +122,7 @@ const filtered = hasActiveFilters(filters);
 								In your library
 							</h2>
 						</div>
-						<span class="text-xs font-bold uppercase tracking-widest text-slate-500">
+						<span class="text-xs font-bold uppercase tracking-widest text-slate-400">
 							{libraryResults.total} series
 						</span>
 					</div>
@@ -149,7 +149,7 @@ const filtered = hasActiveFilters(filters);
 							<h2 class="text-2xl tracking-tight text-white">On ComicVine</h2>
 						</div>
 						{!cvError && (
-							<span class="text-xs font-bold uppercase tracking-widest text-slate-500">
+							<span class="text-xs font-bold uppercase tracking-widest text-slate-400">
 								{results?.comicvine.total} series
 							</span>
 						)}

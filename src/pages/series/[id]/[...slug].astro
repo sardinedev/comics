@@ -229,7 +229,9 @@ const cover2 = issues[1]?.issue_cover_url ?? null;
 					)}
 					{year && (
 						<>
-							<span class="text-slate-700">·</span>
+							<span class="text-slate-700" aria-hidden="true">
+								·
+							</span>
 							<a
 								href={browseUrl(Astro.url, "year", year, "/series")}
 								class="hover:text-amber-500 transition-colors"
@@ -240,13 +242,17 @@ const cover2 = issues[1]?.issue_cover_url ?? null;
 					)}
 					{totalIssues && (
 						<>
-							<span class="text-slate-700">·</span>
+							<span class="text-slate-700" aria-hidden="true">
+								·
+							</span>
 							<span>{totalIssues} issues</span>
 						</>
 					)}
 					{readingCount > 0 && (
 						<>
-							<span class="text-slate-700">·</span>
+							<span class="text-slate-700" aria-hidden="true">
+								·
+							</span>
 							<span>
 								<span class="font-semibold text-amber-500">{readingCount}</span>{" "}
 								in progress
@@ -255,7 +261,9 @@ const cover2 = issues[1]?.issue_cover_url ?? null;
 					)}
 					{readCount > 0 && (
 						<>
-							<span class="text-slate-700">·</span>
+							<span class="text-slate-700" aria-hidden="true">
+								·
+							</span>
 							<span>Read</span>
 							<span>
 								<span class="font-semibold text-amber-500">{readCount}</span> /{" "}
@@ -265,8 +273,10 @@ const cover2 = issues[1]?.issue_cover_url ?? null;
 					)}
 					{cvVolume && (
 						<>
-							<span class="text-slate-700">·</span>
-							<span class="text-xs font-bold uppercase tracking-widest text-slate-600">
+							<span class="text-slate-700" aria-hidden="true">
+								·
+							</span>
+							<span class="text-xs font-bold uppercase tracking-widest text-slate-400">
 								Not in library
 							</span>
 						</>

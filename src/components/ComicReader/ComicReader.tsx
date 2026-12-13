@@ -735,7 +735,7 @@ export function ComicReader({
 						style={{ width: `${Math.round(downloadProgress.value * 100)}%` }}
 					/>
 				</div>
-				<p class="text-xs tabular-nums text-slate-600">
+				<p class="text-xs tabular-nums text-slate-400">
 					{Math.round(downloadProgress.value * 100)}%
 				</p>
 			</div>
