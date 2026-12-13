@@ -1,0 +1,27 @@
+---
+import type { ComicvineFailure } from "@data/comicvine/comicvine";
+
+interface Props {
+	reason: ComicvineFailure;
+	/** What the rest of the page still shows, e.g. "Library results are still shown." */
+	fallback?: string;
+	class?: string;
+}
+
+const { reason, fallback, class: className } = Astro.props;
+
+/** Each reason reads differently from "no matches", which pages state on their own. */
+const REASONS: Record<ComicvineFailure, string> = {
+	timeout: "ComicVine took too long to respond.",
+	"rate-limited": "ComicVine's request limit was reached.",
+	"not-found": "ComicVine couldn't find this.",
+	unavailable: "ComicVine couldn't be reached.",
+};
+const message = [REASONS[reason], fallback, "Try again in a moment."]
+	.filter(Boolean)
+	.join(" ");
+---
+
+<p class:list={["bg-red-950 p-4 text-sm text-red-400", className]}>
+	{message}
+</p>

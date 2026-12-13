@@ -28,6 +28,20 @@ type VisibleResult =
 	| ({ type: "cv" } & CVResult)
 	| ({ type: "downloaded" } & OfflineComicRecord);
 
+/** An online source whose request failed while the other one answered. */
+type OnlineSource = "library" | "cv";
+
+const SOURCE_LABELS: Record<OnlineSource, string> = {
+	library: "Library",
+	cv: "ComicVine",
+};
+
+/** Names the source that did answer, so an outage never reads as no matches. */
+const EMPTY_WHEN_FAILED: Record<OnlineSource, string> = {
+	library: "No ComicVine results",
+	cv: "No library results",
+};
+
 const RESULT_PREVIEW_LIMIT = 5;
 const SEARCH_DEBOUNCE_MS = 250;
 
@@ -161,6 +175,7 @@ export function SearchBar({
 	const [loadingCV, setLoadingCV] = useState(false);
 	const [loadingDownloaded, setLoadingDownloaded] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const [failedSources, setFailedSources] = useState<OnlineSource[]>([]);
 	const [offline, setOffline] = useState(
 		() => connectivityRef.current?.isOffline() ?? false,
 	);
@@ -185,6 +200,19 @@ export function SearchBar({
 	const cvOffset = Math.min(libraryResults.length, RESULT_PREVIEW_LIMIT);
 	const loading = loadingLibrary || loadingCV || loadingDownloaded;
 	const hasAnyResults = visibleResults.length > 0;
+	const allOnlineFailed = failedSources.length === 2;
+	const alertMessage =
+		error ??
+		(allOnlineFailed
+			? "Online search is unavailable. Try again when connected."
+			: failedSources.length === 1
+				? `${SOURCE_LABELS[failedSources[0]]} search is unavailable right now. Try again in a moment.`
+				: null);
+	const emptyLabel = offline
+		? "No downloaded comics"
+		: failedSources.length === 1
+			? EMPTY_WHEN_FAILED[failedSources[0]]
+			: "No results";
 
 	useEffect(() => {
 		return connectivityRef.current?.subscribe((nextOffline) => {
@@ -203,6 +231,7 @@ export function SearchBar({
 			setLoadingCV(false);
 			setLoadingDownloaded(false);
 			setError(null);
+			setFailedSources([]);
 			setActiveIndex(-1);
 			setOffline(connectivityRef.current?.isOffline() ?? false);
 			dialogRef.current?.showModal();
@@ -218,6 +247,7 @@ export function SearchBar({
 		const trimmedQuery = query.trim();
 		setActiveIndex(-1);
 		setError(null);
+		setFailedSources([]);
 		if (!trimmedQuery) {
 			setLibraryResults([]);
 			setCvResults([]);
@@ -251,30 +281,53 @@ export function SearchBar({
 				return;
 			}
 
+			// Clear the previous query's matches so a pending source never shows them.
+			setLibraryResults([]);
+			setCvResults([]);
 			setDownloadedResults([]);
 			setLoadingDownloaded(false);
 			setLoadingLibrary(true);
 			setLoadingCV(true);
 			const encodedQuery = encodeURIComponent(trimmedQuery);
-			const [library, comicVine] = await Promise.allSettled([
-				readSearchResponse<LibraryResult>(
-					`/api/search?q=${encodedQuery}`,
-					abortController.signal,
-				),
-				readSearchResponse<CVResult>(
-					`/api/search/comicvine?q=${encodedQuery}`,
-					abortController.signal,
-				),
-			]);
-			if (!current) return;
-
-			setLibraryResults(library.status === "fulfilled" ? library.value : []);
-			setCvResults(comicVine.status === "fulfilled" ? comicVine.value : []);
-			setLoadingLibrary(false);
-			setLoadingCV(false);
-			if (library.status === "rejected" && comicVine.status === "rejected") {
-				setError("Online search is unavailable. Try again when connected.");
+			// Each source renders as soon as it settles, so a slow ComicVine
+			// timeout never holds back library results.
+			function load<T>(
+				source: OnlineSource,
+				url: string,
+				setResults: (results: T[]) => void,
+				setLoading: (loading: boolean) => void,
+			) {
+				return readSearchResponse<T>(url, abortController.signal)
+					.then(
+						(results) => {
+							if (current) setResults(results);
+						},
+						() => {
+							if (!current) return;
+							setResults([]);
+							setFailedSources((failed) => [...failed, source]);
+						},
+					)
+					.finally(() => {
+						if (current) setLoading(false);
+					});
 			}
+			load<LibraryResult>(
+				"library",
+				`/api/search?q=${encodedQuery}`,
+				(results) => {
+					setLibraryResults(results);
+					// Library rows come first, so they shift any ComicVine selection.
+					setActiveIndex(-1);
+				},
+				setLoadingLibrary,
+			);
+			load<CVResult>(
+				"cv",
+				`/api/search/comicvine?q=${encodedQuery}`,
+				setCvResults,
+				setLoadingCV,
+			);
 		}, SEARCH_DEBOUNCE_MS);
 
 		return () => {
@@ -482,16 +535,19 @@ export function SearchBar({
 					</p>
 				)}
 
-				{error && (
-					<p role="alert" class="px-4 py-4 text-xs text-red-300">
-						{error}
-					</p>
-				)}
+				{query.trim() &&
+					!loading &&
+					!hasAnyResults &&
+					!error &&
+					!allOnlineFailed && (
+						<p role="status" class="px-4 py-4 text-xs text-slate-500">
+							{emptyLabel} for <span class="text-slate-300">"{query}"</span>
+						</p>
+					)}
 
-				{query.trim() && !loading && !hasAnyResults && !error && (
-					<p role="status" class="px-4 py-4 text-xs text-slate-500">
-						{offline ? "No downloaded comics" : "No results"} for{" "}
-						<span class="text-slate-300">"{query}"</span>
+				{alertMessage && (
+					<p role="alert" class="px-4 py-4 text-xs text-red-300">
+						{alertMessage}
 					</p>
 				)}
 			</div>

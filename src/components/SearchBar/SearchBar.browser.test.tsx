@@ -223,4 +223,197 @@ describe("SearchBar", () => {
 			)
 			.toBeInTheDocument();
 	});
+
+	describe("when one online source fails", () => {
+		function stubSources({
+			library,
+			comicVine,
+		}: {
+			library: Response | Error;
+			comicVine: Response | Error;
+		}) {
+			vi.stubGlobal(
+				"fetch",
+				vi.fn((input: RequestInfo | URL) => {
+					const result = String(input).startsWith("/api/search/comicvine")
+						? comicVine
+						: library;
+					return result instanceof Error
+						? Promise.reject(result)
+						: Promise.resolve(result);
+				}),
+			);
+		}
+
+		async function search() {
+			await render(<SearchBar connectivity={connectivity(false).source} />);
+			openSearch();
+			await page.getByRole("searchbox", { name: "Search series" }).fill("Saga");
+		}
+
+		test("keeps library results when ComicVine times out", async () => {
+			stubSources({
+				library: Response.json([
+					{ series_id: "100", series_name: "Saga", series_year: "2012" },
+				]),
+				comicVine: Response.json(
+					{ error: "ComicVine search is unavailable", reason: "timeout" },
+					{ status: 504 },
+				),
+			});
+			await search();
+
+			await expect
+				.element(page.getByRole("link", { name: /^Saga 2012/ }))
+				.toHaveAttribute("href", "/series/100");
+			await expect
+				.element(page.getByRole("alert"))
+				.toHaveTextContent(
+					"ComicVine search is unavailable right now. Try again in a moment.",
+				);
+			await expect
+				.element(page.getByText(/No results/))
+				.not.toBeInTheDocument();
+		});
+
+		test("shows library results while ComicVine is still pending", async () => {
+			vi.stubGlobal(
+				"fetch",
+				vi.fn((input: RequestInfo | URL) =>
+					String(input).startsWith("/api/search/comicvine")
+						? new Promise<Response>(() => {})
+						: Promise.resolve(
+								Response.json([
+									{
+										series_id: "100",
+										series_name: "Saga",
+										series_year: "2012",
+									},
+								]),
+							),
+				),
+			);
+			await search();
+
+			await expect
+				.element(page.getByRole("link", { name: /^Saga 2012/ }))
+				.toBeInTheDocument();
+			await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+		});
+
+		test("drops the previous query's matches while a source is pending", async () => {
+			vi.stubGlobal(
+				"fetch",
+				vi.fn((input: RequestInfo | URL) => {
+					const url = String(input);
+					if (url.startsWith("/api/search/comicvine")) {
+						return url.includes("Batman")
+							? Promise.resolve(
+									Response.json([
+										{ id: 300, name: "Batman", start_year: "2016" },
+									]),
+								)
+							: new Promise<Response>(() => {});
+					}
+					return Promise.resolve(Response.json([]));
+				}),
+			);
+			await render(<SearchBar connectivity={connectivity(false).source} />);
+			openSearch();
+			const searchbox = page.getByRole("searchbox", { name: "Search series" });
+			await searchbox.fill("Batman");
+			await expect
+				.element(page.getByRole("link", { name: /^Batman 2016/ }))
+				.toBeInTheDocument();
+
+			await searchbox.fill("Saga");
+
+			await expect.element(page.getByText("Searching…")).toBeInTheDocument();
+			await expect
+				.element(page.getByRole("link", { name: /^Batman 2016/ }))
+				.not.toBeInTheDocument();
+		});
+
+		test("clears a ComicVine selection when library rows arrive above it", async () => {
+			let answerLibrary: (response: Response) => void = () => {};
+			vi.stubGlobal(
+				"fetch",
+				vi.fn((input: RequestInfo | URL) =>
+					String(input).startsWith("/api/search/comicvine")
+						? Promise.resolve(
+								Response.json([
+									{ id: 200, name: "Saga Deluxe", start_year: "2013" },
+								]),
+							)
+						: new Promise<Response>((resolve) => {
+								answerLibrary = resolve;
+							}),
+				),
+			);
+			await search();
+			const comicVineResult = page.getByRole("link", {
+				name: /^Saga Deluxe 2013/,
+			});
+			await expect.element(comicVineResult).toBeInTheDocument();
+			await page.getByRole("searchbox", { name: "Search series" }).click();
+			await userEvent.keyboard("{ArrowDown}");
+			await expect.element(comicVineResult).toHaveClass(/bg-slate-800/);
+
+			answerLibrary(
+				Response.json([
+					{ series_id: "100", series_name: "Saga", series_year: "2012" },
+				]),
+			);
+
+			const libraryResult = page.getByRole("link", { name: /^Saga 2012/ });
+			await expect.element(libraryResult).toBeInTheDocument();
+			await expect.element(libraryResult).not.toHaveClass("bg-slate-800");
+			await expect.element(comicVineResult).not.toHaveClass("bg-slate-800");
+		});
+
+		test("says no library matches rather than no results when ComicVine is down", async () => {
+			stubSources({
+				library: Response.json([]),
+				comicVine: Response.json({ reason: "rate-limited" }, { status: 503 }),
+			});
+			await search();
+
+			await expect
+				.element(page.getByRole("status"))
+				.toHaveTextContent('No library results for "Saga"');
+			await expect
+				.element(page.getByRole("alert"))
+				.toMatchTextContent("ComicVine search is unavailable");
+		});
+
+		test("keeps ComicVine results when library search fails", async () => {
+			stubSources({
+				library: new TypeError("Failed to fetch"),
+				comicVine: Response.json([
+					{ id: 200, name: "Saga Deluxe", start_year: "2013" },
+				]),
+			});
+			await search();
+
+			await expect
+				.element(page.getByRole("link", { name: /^Saga Deluxe 2013/ }))
+				.toBeInTheDocument();
+			await expect
+				.element(page.getByRole("alert"))
+				.toMatchTextContent("Library search is unavailable");
+		});
+
+		test("shows zero matches without any error", async () => {
+			stubSources({
+				library: Response.json([]),
+				comicVine: Response.json([]),
+			});
+			await search();
+
+			await expect
+				.element(page.getByRole("status"))
+				.toHaveTextContent('No results for "Saga"');
+			await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+		});
+	});
 });

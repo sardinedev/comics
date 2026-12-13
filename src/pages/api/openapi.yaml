@@ -29,6 +29,16 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/LibrarySearchResult"
+        "503":
+          description: Elasticsearch could not be searched. Never returned for zero matches.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error:
+                    type: string
 
   /search/comicvine:
     get:
@@ -50,6 +60,24 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ComicVineSearchResult"
+        "502":
+          description: ComicVine failed or returned an unusable response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComicVineSearchError"
+        "503":
+          description: ComicVine's request limit was reached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComicVineSearchError"
+        "504":
+          description: ComicVine did not answer within the request timeout.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComicVineSearchError"
 
   /series:
     get:
@@ -80,6 +108,15 @@ paths:
 
 components:
   schemas:
+    ComicVineSearchError:
+      type: object
+      required: [error, reason]
+      properties:
+        error:
+          type: string
+        reason:
+          type: string
+          enum: [timeout, rate-limited, not-found, unavailable]
     SeriesSummary:
       type: object
       required: [series_id, series_name, series_year]
