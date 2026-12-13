@@ -6,12 +6,14 @@ process.env.ELASTIC_URL = "http://localhost:9200";
 
 const elasticState = {
 	bulk: vi.fn(),
+	mget: vi.fn(),
 };
 
 vi.mock("@elastic/elasticsearch", () => {
 	return {
 		Client: class {
 			bulk = (...args: unknown[]) => elasticState.bulk(...args);
+			mget = (...args: unknown[]) => elasticState.mget(...args);
 			indices = {};
 		},
 	};
@@ -288,5 +290,70 @@ describe("elasticBulkUpsertDocuments", () => {
 			errorCount: 0,
 			errorsSample: [],
 		});
+	});
+});
+
+describe("elasticGetDocumentsById", () => {
+	beforeEach(() => {
+		elasticState.mget.mockReset();
+	});
+
+	it("returns found sources keyed by ID and skips missing documents", async () => {
+		elasticState.mget.mockResolvedValue({
+			docs: [
+				{ _index: "issues", _id: "1", found: true, _source: { a: 1 } },
+				{ _index: "issues", _id: "2", found: false },
+			],
+		});
+
+		const found = await documents.elasticGetDocumentsById(
+			"issues",
+			["1", "2"],
+			["a"],
+		);
+
+		expect(elasticState.mget).toHaveBeenCalledWith({
+			index: "issues",
+			ids: ["1", "2"],
+			_source: ["a"],
+		});
+		expect([...found]).toEqual([["1", { a: 1 }]]);
+	});
+
+	it("does not call Elasticsearch without IDs", async () => {
+		const found = await documents.elasticGetDocumentsById("issues", [], ["a"]);
+
+		expect(found.size).toBe(0);
+		expect(elasticState.mget).not.toHaveBeenCalled();
+	});
+
+	it("treats a missing index as no documents", async () => {
+		elasticState.mget.mockResolvedValue({
+			docs: [
+				{
+					_index: "issues",
+					_id: "1",
+					error: { type: "index_not_found_exception" },
+				},
+			],
+		});
+
+		const found = await documents.elasticGetDocumentsById(
+			"issues",
+			["1"],
+			["a"],
+		);
+
+		expect(found.size).toBe(0);
+	});
+
+	it("throws on other per-document errors", async () => {
+		elasticState.mget.mockResolvedValue({
+			docs: [{ _index: "issues", _id: "1", error: { type: "shard_failure" } }],
+		});
+
+		await expect(
+			documents.elasticGetDocumentsById("issues", ["1"], ["a"]),
+		).rejects.toThrow("Could not read document 1 from issues: shard_failure");
 	});
 });

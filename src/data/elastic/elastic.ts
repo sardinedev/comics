@@ -131,6 +131,10 @@ export async function elasticInitializeIndex(
 }
 
 // Re-export document/bulk helpers
-export { elasticBulkUpsertDocuments, summarizeBulkResponse } from "./documents";
+export {
+	elasticBulkUpsertDocuments,
+	elasticGetDocumentsById,
+	summarizeBulkResponse,
+} from "./documents";
 // Re-export reindex functionality
 export { elasticReindex } from "./reindex";

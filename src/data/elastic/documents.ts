@@ -82,3 +82,31 @@ export async function elasticBulkUpsertDocuments<
 
 	return summary;
 }
+
+/**
+ * Read selected `_source` fields of documents by ID, keyed by ID.
+ *
+ * An ID lookup has no result window, unlike `search`. Missing documents and
+ * a missing index are left out of the map. Any other per-document error
+ * throws, so callers never mistake an unreadable document for a missing one.
+ */
+export async function elasticGetDocumentsById<
+	TDoc extends Record<string, unknown>,
+>(index: string, ids: string[], fields: string[]): Promise<Map<string, TDoc>> {
+	const found = new Map<string, TDoc>();
+	if (ids.length === 0) return found;
+
+	const response = await elastic.mget<TDoc>({ index, ids, _source: fields });
+
+	for (const item of response.docs) {
+		if ("error" in item) {
+			if (item.error.type === "index_not_found_exception") continue;
+			throw new Error(
+				`Could not read document ${item._id} from ${index}: ${item.error.type}`,
+			);
+		}
+		if (item.found && item._source) found.set(item._id, item._source);
+	}
+
+	return found;
+}

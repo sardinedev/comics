@@ -6,6 +6,11 @@ import type { IssueStatus, MylarComic, MylarIssue } from "./mylar/mylar.types";
 export type ReadingState = "unread" | "reading" | "read";
 
 /**
+ * Where an issue's stored release date came from.
+ */
+export type IssueDateSource = "comicvine" | "mylar";
+
+/**
  * Full issue document shape as stored in Elasticsearch.
  *
  * This is the complete type for reading issues from the index in the UI.
@@ -27,6 +32,8 @@ export type Issue = {
 	issue_description?: string;
 	/** Release date in ISO format YYYY-MM-DD */
 	issue_date: string;
+	/** Source of `issue_date`. A ComicVine store date is kept by later syncs. */
+	issue_date_source?: IssueDateSource;
 	/** URL to the issue's cover image (local cache or remote) */
 	issue_cover_url?: string;
 	/** ThumbHash placeholder for the cover image (base64, only set for locally cached covers) */
@@ -71,6 +78,9 @@ export type Issue = {
 	// === CHARACTERS ===
 	/** List of character names that appear in this issue (from ComicVine enrichment) */
 	characters?: string[];
+
+	/** ISO timestamp of the successful ComicVine enrichment. Enriched issues are not fetched again. */
+	comicvine_enriched_at?: string;
 
 	// === MYLAR STATUS ===
 	/** Download/library status from Mylar (Wanted, Downloaded, Skipped, etc.) */

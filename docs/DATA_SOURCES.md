@@ -70,6 +70,14 @@ Shared shapes live next to the clients:
 
 - Support 200 requests per resource, per hour.
 
+**Sync enrichment**
+
+- The nightly sync (`SYNC_ENRICH_COMICVINE=true`) fetches issues one at a time, 20 seconds apart.
+- A successful fetch sets `comicvine_enriched_at`, even when the issue has no character credits. Later runs never fetch that issue again. Issues enriched before this field existed are recognised by their stored `characters` array.
+- A failed fetch stops the sync. Issues already processed in that series are saved first, and the failed issue stays eligible on the next run.
+- Each sync reads the indexed state of a series' issues by ID, so the check has no 10,000-document limit.
+- `issue_date_source` records whether `issue_date` is a ComicVine store date or a Mylar date. Later syncs keep a ComicVine date, while a Mylar date keeps following Mylar. Issues enriched before this field existed have no source and follow Mylar, because earlier syncs had already replaced their ComicVine dates.
+
 **Images**
 
 - Comic Vine's CDN (Cloudflare) blocks server-to-server requests with HTTP 403.
@@ -102,6 +110,7 @@ Search, the series list and series details use 24 results per page. The series A
 **Implementation**
 
 - `src/data/elastic/elastic.ts`
+- Mappings live in `src/data/elastic/models/`. `npx tsx src/data/elastic/init-indices.ts` creates missing indices and adds new fields to existing ones. Changing or removing a field needs `elasticReindex` in `src/data/elastic/reindex.ts`.
 
 > Note: `src/env.d.ts` declares `ELASTIC_URL` and `ELASTIC_INDEX`, but the current implementation uses hard-coded values. The `ELASTIC_URL` is hard-coded in `src/data/elastic/elastic.ts` and the index name is defined in `src/data/elastic/models/issue.model.ts`. If you want these to be runtime-configurable, wire them through `import.meta.env`.
 
