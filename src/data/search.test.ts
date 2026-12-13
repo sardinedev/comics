@@ -1,10 +1,10 @@
+import { searchVolumes } from "@data/comicvine/comicvine";
+import { querySeriesPage } from "@data/elastic/queries";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { searchVolumes } from "./comicvine/comicvine";
-import { querySeriesPage } from "./elastic/queries";
 import { searchSeries } from "./search";
 
-vi.mock("./comicvine/comicvine", () => ({ searchVolumes: vi.fn() }));
-vi.mock("./elastic/queries", () => ({ querySeriesPage: vi.fn() }));
+vi.mock("@data/comicvine/comicvine", () => ({ searchVolumes: vi.fn() }));
+vi.mock("@data/elastic/queries", () => ({ querySeriesPage: vi.fn() }));
 
 describe("mixed series search", () => {
 	beforeEach(() => {
