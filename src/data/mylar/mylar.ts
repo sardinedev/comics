@@ -74,11 +74,13 @@ function isObject(value: unknown): value is Record<string, unknown> {
 async function requestJson(
 	command: MylarCommand,
 	params?: Record<string, string>,
+	timeoutMs?: number,
 ) {
 	const payload = await request<unknown>(
 		command,
 		(response) => response.json(),
 		params,
+		timeoutMs,
 	);
 	// getUpcoming can return a bare list instead of a response envelope.
 	if (command === "getUpcoming" && Array.isArray(payload)) {
@@ -111,8 +113,9 @@ async function requestData<T>(
 	command: MylarCommand,
 	isValidData: (data: unknown) => data is T,
 	params?: Record<string, string>,
+	timeoutMs?: number,
 ): Promise<MylarResponse<T>> {
-	const { successful, payload } = await requestJson(command, params);
+	const { successful, payload } = await requestJson(command, params, timeoutMs);
 	if (!successful)
 		throw new MylarRequestError(command, "upstream rejected the request");
 	if (!isValidData(payload.data))
@@ -142,6 +145,11 @@ function isRequestedComic(
 		data.comic[0].id === id &&
 		hasRecordIds(data.issues)
 	);
+}
+
+/** Mylar's comic payload for an id it does not track. */
+function isEmptyComic(data: unknown): data is { comic: [] } {
+	return isObject(data) && Array.isArray(data.comic) && data.comic.length === 0;
 }
 
 function isHistory(data: unknown): data is MylarHistoryItem[] {
@@ -185,6 +193,28 @@ export function mylarGetSeries(id: string) {
 			data.issues.every((issue) => isNonBlank(issue.number)),
 		{ id },
 	);
+}
+
+/**
+ * Reports whether Mylar tracks a series with issues the sync can index,
+ * without adding it.
+ *
+ * @param id - Comic Vine volume id used as Mylar's ComicID.
+ * @param timeoutMs - Request timeout; page renders pass a short one.
+ * @returns `false` when Mylar has no such comic, or has it without issues
+ *   (the sync would never index it, so the add action stays available).
+ */
+export async function mylarHasSeriesIssues(
+	id: string,
+	timeoutMs?: number,
+): Promise<boolean> {
+	const { data } = await requestData(
+		"getComic",
+		(data): data is unknown => isRequestedComic(data, id) || isEmptyComic(data),
+		{ id },
+		timeoutMs,
+	);
+	return isRequestedComic(data, id) && data.issues.length > 0;
 }
 
 export function mylarGetUpcoming() {

@@ -45,6 +45,8 @@ Shared shapes live next to the clients:
 - `getComic` must return exactly one comic with the requested ID. Each issue must have a nonblank string ID and number. Structured `addComic` acknowledgements also require one matching comic and issue IDs, except for the legacy response with both lists empty.
 - Sync uses the numeric prefix of an issue number for sorting, so `0`, `1.5` and `12A` become `0`, `1.5` and `12`. A label without a finite numeric prefix leaves the stored number unchanged. Missing optional metadata also leaves existing values intact. Only new documents use the defaults `0` for an unknown number and `1900-01-01` for an unknown date.
 - `POST /api/library/add` returns 200 with `accepted` or `already-added` for recognized responses and 502 for upstream failures. The client sends the add command once and reports errors without including request URLs or response bodies.
+- Both outcomes only mean Mylar has the series. It becomes browsable once the scheduled sync (hourly in Docker) indexes its issues, so the series page says it is waiting for the next scheduled sync. `GET /api/library/add?seriesId=` reports `{ indexed }` from Elasticsearch, and the button rechecks it when the tab becomes visible again or the connection returns.
+- Series pages for unindexed series ask Mylar (`getComic`, 3-second deadline) whether it already has issues for the series, so a reload before indexing shows the waiting state instead of offering the add again. If that check fails, or Mylar has the series without issues (the sync would never index it), the button falls back to "Add to library"; adding again returns `already-added`.
 
 ### Comic Vine (public API)
 

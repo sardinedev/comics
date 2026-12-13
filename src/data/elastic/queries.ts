@@ -411,6 +411,17 @@ export async function getNewlyAddedIssues(): Promise<Issue[]> {
 }
 
 /**
+ * Reports whether the sync has indexed any issue for a series yet.
+ */
+export async function isSeriesIndexed(seriesId: string): Promise<boolean> {
+	const { count } = await elastic.count({
+		index: ISSUES_INDEX,
+		query: { term: { series_id: seriesId } },
+	});
+	return count > 0;
+}
+
+/**
  * Fetches a single issue by its ID.
  */
 export async function getIssue(issueId: string): Promise<Issue | null> {

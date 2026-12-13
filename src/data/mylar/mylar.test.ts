@@ -6,6 +6,7 @@ import {
 	mylarGetSeries,
 	mylarGetSeriesArt,
 	mylarGetUpcoming,
+	mylarHasSeriesIssues,
 } from "./mylar";
 
 vi.mock("@lib/env", () => ({
@@ -182,6 +183,37 @@ describe("Mylar JSON requests", () => {
 			cmd: "getComic",
 			id: "series & 1",
 		});
+	});
+
+	test.each([
+		{
+			data: { comic: [{ id: "series-1" }], issues: [{ id: "1" }] },
+			tracked: true,
+		},
+		{ data: { comic: [{ id: "series-1" }], issues: [] }, tracked: false },
+		{ data: { comic: [], issues: [] }, tracked: false },
+	])("reports whether Mylar tracks a series: %j", async ({ data, tracked }) => {
+		const timeout = vi.spyOn(AbortSignal, "timeout");
+		fetchMock.mockResolvedValue(Response.json({ success: true, data }));
+
+		await expect(mylarHasSeriesIssues("series-1", 3_000)).resolves.toBe(
+			tracked,
+		);
+		const [input] = fetchMock.mock.calls[0];
+		expect(new URL(String(input)).searchParams.get("cmd")).toBe("getComic");
+		expect(timeout).toHaveBeenCalledWith(3_000);
+	});
+
+	test.each([
+		{ success: false, error: "Missing parameter: id" },
+		{ success: true, data: { comic: [{ id: "other" }], issues: [] } },
+		{ success: true, data: "Unexpected response" },
+	])("rejects an unrecognized tracking lookup: %j", async (body) => {
+		fetchMock.mockResolvedValue(Response.json(body));
+
+		await expect(mylarHasSeriesIssues("series-1")).rejects.toThrow(
+			/^Mylar getComic:/,
+		);
 	});
 
 	test("handles a successful history envelope and the bare upcoming list", async () => {
