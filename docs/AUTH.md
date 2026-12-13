@@ -52,6 +52,21 @@ src/
       logout.ts     — Revokes session, clears cookie
 ```
 
+## Route protection
+
+`src/middleware.ts` runs before every route and applies these rules in order:
+
+| Request                                                                                     | Response                                                                                        |
+| ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Path in `PUBLIC_PATHS` or under a `PUBLIC_PREFIXES` prefix                                  | Passed through, no session needed                                                               |
+| `DEV_BYPASS_AUTH` set, dev server, request host `localhost`, `127.0.0.1` or `192.168.50.26` | Passed through with `locals.did` set to the bypass DID (ignored with a warning anywhere else)   |
+| `AUTH_ALLOWED_DID` empty or unset                                                           | `500` on protected routes, without the auth-invalid header                                      |
+| `/api/*` with a missing, tampered or non-allowed session                                    | `401` JSON `{"error":"Unauthorized"}` with `x-comics-auth-invalid: true` (never the login page) |
+| Any other path with a missing, tampered or non-allowed session                              | `302` to `/login`                                                                               |
+| Allowed session                                                                             | Passed through with `locals.did` set                                                            |
+
+Offline clients treat only the `x-comics-auth-invalid` header (or a redirect to an auth route) as a signed-out session — see `src/lib/offline/auth-response.ts`. These contracts are covered by `src/middleware.test.ts`.
+
 ## Dev vs production
 
 The ATProto spec has a special exception for `http://localhost` client IDs that removes the requirement to serve a public `client-metadata.json` endpoint. This means you can develop locally without a tunnel.
