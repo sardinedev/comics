@@ -258,10 +258,10 @@ describe("getIssuesFromVolume", () => {
 		);
 
 		const { getIssuesFromVolume } = await import("./comicvine");
-		await getIssuesFromVolume(100, 50);
+		await getIssuesFromVolume(100, 9984, 16);
 
 		expect(mockFetch).toHaveBeenCalledWith(
-			expect.stringContaining("offset=50"),
+			expect.stringContaining("offset=9984&limit=16"),
 			expect.any(Object),
 		);
 	});

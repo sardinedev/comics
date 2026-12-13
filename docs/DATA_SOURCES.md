@@ -78,6 +78,15 @@ Shared shapes live next to the clients:
 
 ## Storage / index
 
+### Browsing pages
+
+Search, the series list and series details use 24 results per page. The series API defaults to 20 and caps the page size at 100. Pages start at 1. Missing, malformed, nonpositive or unsafe integer inputs use their defaults. The server renders the effective page without redirecting.
+
+- Browsing is limited to the first 10,000 results per source. Page 417 at size 24 requests only the remaining 16 results. `total` reports the source count, while `totalPages` counts reachable pages.
+- A request past the end fetches the last available page once the total is known. Empty results return page 1 with zero pages and require no second query. Library search and ComicVine use the same offset and the larger page count, so the shorter list can end first.
+- The series detail query retrieves identity and reading totals across the whole series. Only a series absent from the library falls back to ComicVine.
+- Changing sort or filters resets the page to 1. Links retain other query parameters, including repeated keys.
+
 ### Elasticsearch (self-hosted)
 
 **What it stores**

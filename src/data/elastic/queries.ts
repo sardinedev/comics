@@ -1,5 +1,11 @@
 import type { Issue, ReadingState } from "@data/comics.types";
 import type { estypes } from "@elastic/elasticsearch";
+import {
+	loadPage,
+	type PageWindow,
+	type SeriesFilters,
+	type SeriesSort,
+} from "@lib/browsing";
 import { elastic } from "./elastic";
 import { ISSUES_INDEX } from "./models/issue.model";
 
@@ -32,13 +38,7 @@ export type PaginatedResult<T> = {
 	totalPages: number;
 };
 
-export type SeriesSort = "title-asc" | "title-desc" | "date-asc" | "date-desc";
-
-export type SeriesFilters = {
-	publisher?: string;
-	year?: string;
-	readingState?: "unread" | "reading" | "read";
-};
+export type { SeriesFilters, SeriesSort } from "@lib/browsing";
 
 export type SeriesFilterOptions = {
 	publishers: string[];
@@ -237,6 +237,11 @@ export type SeriesReadingTotals = Record<
 >;
 
 type SeriesReadingAggregations = {
+	series: {
+		hits: {
+			hits: HitWithSource<SeriesHitSource & Pick<Issue, "series_cover_url">>[];
+		};
+	};
 	reading_states: {
 		buckets: Record<keyof SeriesReadingTotals, { doc_count: number }>;
 	};
@@ -258,16 +263,35 @@ export async function getSeriesIssues(
 		readingTotals: SeriesReadingTotals;
 	} & PaginatedResult<Issue>
 > {
-	const from = (Math.max(1, page) - 1) * pageSize;
+	return loadPage(page, pageSize, (window) =>
+		queryIssuesPage(seriesId, window),
+	);
+}
 
+async function queryIssuesPage(seriesId: string, { from, size }: PageWindow) {
 	const response = await elastic.search<Issue, SeriesReadingAggregations>({
 		index: ISSUES_INDEX,
-		size: pageSize,
+		size,
 		from,
 		query: { term: { series_id: seriesId } },
-		sort: [{ issue_number: "asc" }],
+		sort: [{ issue_number: "asc" }, { issue_date: "asc" }, { issue_id: "asc" }],
 		track_total_hits: true,
 		aggs: {
+			// A top hit comes from the whole series, even when the page is empty.
+			series: {
+				top_hits: {
+					size: 1,
+					sort: [{ issue_number: "asc" }, { issue_id: "asc" }],
+					_source: [
+						"series_id",
+						"series_name",
+						"series_year",
+						"series_cover_url",
+						"series_publisher",
+						"series_total_issues",
+					],
+				},
+			},
 			reading_states: {
 				filters: {
 					filters: {
@@ -278,7 +302,7 @@ export async function getSeriesIssues(
 			},
 		},
 	});
-	const readingBuckets = response.aggregations?.reading_states.buckets;
+	const readingBuckets = response.aggregations?.reading_states?.buckets;
 	const readingTotals: SeriesReadingTotals = {
 		read: readingBuckets?.read.doc_count ?? 0,
 		reading: readingBuckets?.reading.doc_count ?? 0,
@@ -289,30 +313,20 @@ export async function getSeriesIssues(
 		typeof response.hits.total === "number"
 			? response.hits.total
 			: (response.hits.total?.value ?? 0);
-	const totalPages = Math.ceil(total / pageSize);
-	const safePage = Math.max(1, Math.min(page, totalPages || 1));
+	const source = response.aggregations?.series?.hits.hits[0]?._source;
+	const series: SeriesSummary | null =
+		total > 0
+			? {
+					series_id: seriesId,
+					series_name: source?.series_name ?? "Series",
+					series_year: source?.series_year ?? "",
+					series_cover_url: source?.series_cover_url,
+					series_publisher: source?.series_publisher,
+					series_total_issues: source?.series_total_issues,
+				}
+			: null;
 
-	const first = issues[0];
-	const series: SeriesSummary | null = first
-		? {
-				series_id: first.series_id,
-				series_name: first.series_name ?? "",
-				series_year: first.series_year ?? "",
-				series_cover_url: first.series_cover_url,
-				series_publisher: first.series_publisher,
-				series_total_issues: first.series_total_issues,
-			}
-		: null;
-
-	return {
-		series,
-		readingTotals,
-		items: issues,
-		total,
-		page: safePage,
-		pageSize,
-		totalPages,
-	};
+	return { series, readingTotals, items: issues, total };
 }
 
 /**
@@ -576,37 +590,70 @@ export async function getSeriesFilterOptions(): Promise<SeriesFilterOptions> {
 	};
 }
 
-/**
- * Fetches paginated series using field collapsing.
- *
- * Uses `collapse` on `series_id` so Elasticsearch handles deduplication,
- * sorting, and pagination in a single request — no in-memory processing.
- *
- * A `cardinality` aggregation provides the total unique series count
- * for pagination controls.
- */
-export async function getAllSeries(
+export function getAllSeries(
 	page = 1,
 	pageSize = 18,
 	sort: SeriesSort = "title-asc",
 	filters: SeriesFilters = {},
 ): Promise<PaginatedResult<SeriesSummary>> {
-	const from = (Math.max(1, page) - 1) * pageSize;
+	return loadPage(page, pageSize, (window) =>
+		querySeriesPage(window, sort, filters),
+	);
+}
 
-	const filterClauses: object[] = [];
+export function searchLibrarySeries(
+	q: string,
+	page = 1,
+	pageSize = 24,
+	sort?: SeriesSort,
+	filters: SeriesFilters = {},
+): Promise<PaginatedResult<SeriesSummary>> {
+	return loadPage(page, pageSize, (window) =>
+		querySeriesPage(window, sort, filters, q),
+	);
+}
+
+/** Fetch one exact window. In combined search, ComicVine can have more pages. */
+export async function querySeriesPage(
+	{ from, size }: PageWindow,
+	sort: SeriesSort | undefined,
+	filters: SeriesFilters,
+	q?: string,
+) {
+	const filter: estypes.QueryDslQueryContainer[] = [];
 	if (filters.publisher)
-		filterClauses.push({ term: { series_publisher: filters.publisher } });
-	if (filters.year) filterClauses.push({ term: { series_year: filters.year } });
+		filter.push({ term: { series_publisher: filters.publisher } });
+	if (filters.year) filter.push({ term: { series_year: filters.year } });
 	if (filters.readingState)
-		filterClauses.push({ term: { reading_state: filters.readingState } });
+		filter.push({ term: { reading_state: filters.readingState } });
 
-	const response = await elastic.search<SeriesHitSource>({
+	const response = await elastic.search<SeriesHitSource, SeriesAggregations>({
 		index: ISSUES_INDEX,
-		size: pageSize,
+		size,
 		from,
-		...(filterClauses.length > 0 && {
-			query: { bool: { filter: filterClauses } },
-		}),
+		query: {
+			bool: {
+				filter,
+				...(q && {
+					should: [
+						{
+							multi_match: {
+								query: q,
+								fields: ["series_name^3", "series_publisher"],
+								type: "best_fields",
+								fuzziness: "AUTO",
+							},
+						},
+						{ prefix: { "series_name.keyword": { value: q, boost: 2 } } },
+					],
+					minimum_should_match: 1,
+				}),
+			},
+		},
+		sort: [
+			...(sort ? SORT_CLAUSES[sort] : [{ _score: "desc" as const }]),
+			{ series_id: "asc" },
+		],
 		collapse: {
 			field: "series_id",
 			inner_hits: {
@@ -616,7 +663,6 @@ export async function getAllSeries(
 				_source: ["issue_cover_url", "issue_cover_thumb_hash"],
 			},
 		},
-		sort: SORT_CLAUSES[sort],
 		_source: [
 			"series_id",
 			"series_name",
@@ -626,16 +672,12 @@ export async function getAllSeries(
 		],
 		aggs: {
 			total_series: {
-				cardinality: { field: "series_id" },
+				cardinality: { field: "series_id", precision_threshold: 10_000 },
 			},
 		},
 	});
 
-	const aggs = response.aggregations as SeriesAggregations | undefined;
-	const total = aggs?.total_series.value ?? 0;
-	const totalPages = Math.ceil(total / pageSize);
-	const safePage = Math.max(1, Math.min(page, totalPages || 1));
-
+	const total = response.aggregations?.total_series.value ?? 0;
 	const items: SeriesSummary[] = response.hits.hits.flatMap((hit) => {
 		const src = hit._source;
 		if (!src) return [];
@@ -655,105 +697,7 @@ export async function getAllSeries(
 		];
 	});
 
-	return { items, total, page: safePage, pageSize, totalPages };
-}
-
-/**
- * Full-text search across series in the library.
- * Supports the same sort and filter options as getAllSeries.
- * Uses a cardinality aggregation on series_id for accurate paginated totals.
- */
-export async function searchLibrarySeries(
-	q: string,
-	page = 1,
-	pageSize = 24,
-	sort?: SeriesSort,
-	filters: SeriesFilters = {},
-): Promise<PaginatedResult<SeriesSummary>> {
-	const from = (Math.max(1, page) - 1) * pageSize;
-
-	const filterClauses: object[] = [];
-	if (filters.publisher)
-		filterClauses.push({ term: { series_publisher: filters.publisher } });
-	if (filters.year) filterClauses.push({ term: { series_year: filters.year } });
-	if (filters.readingState)
-		filterClauses.push({ term: { reading_state: filters.readingState } });
-
-	const response = await elastic.search<SeriesHitSource>({
-		index: ISSUES_INDEX,
-		size: pageSize,
-		from,
-		query: {
-			bool: {
-				// must keeps the search required when filter clauses are present.
-				// A plain should+filter would set minimum_should_match to 0,
-				// returning all documents matching the filter regardless of the query.
-				must: [
-					{
-						bool: {
-							should: [
-								{
-									multi_match: {
-										query: q,
-										fields: ["series_name^3", "series_publisher"],
-										type: "best_fields",
-										fuzziness: "AUTO",
-									},
-								},
-								{
-									prefix: {
-										"series_name.keyword": { value: q, boost: 2 },
-									},
-								},
-							],
-						},
-					},
-				],
-				...(filterClauses.length > 0 && { filter: filterClauses }),
-			},
-		},
-		...(sort && { sort: SORT_CLAUSES[sort] }),
-		// collapse deduplicates hits by series, inner_hits fetches the cover.
-		// cardinality aggregation gives the true total unique-series count for pagination.
-		collapse: {
-			field: "series_id",
-			inner_hits: {
-				name: "first_issue",
-				size: 1,
-				sort: [{ issue_date: "asc" }],
-				_source: ["issue_cover_url", "issue_cover_thumb_hash"],
-			},
-		},
-		_source: ["series_id", "series_name", "series_year", "series_publisher"],
-		aggs: {
-			total_series: { cardinality: { field: "series_id" } },
-		},
-	});
-
-	const aggs = response.aggregations as SeriesAggregations | undefined;
-	const total = aggs?.total_series.value ?? 0;
-	const totalPages = Math.ceil(total / pageSize);
-	const safePage = Math.max(1, Math.min(page, totalPages || 1));
-
-	const items: SeriesSummary[] = response.hits.hits.flatMap((hit) => {
-		const src = hit._source;
-		if (!src) return [];
-		const innerHit = hit.inner_hits?.first_issue?.hits?.hits?.[0]?._source as
-			| CoverHitSource
-			| undefined;
-		return [
-			{
-				series_id: src.series_id,
-				series_name: src.series_name ?? "",
-				series_year: src.series_year ?? "",
-				series_cover_url: innerHit?.issue_cover_url,
-				series_cover_thumb_hash: innerHit?.issue_cover_thumb_hash,
-				series_publisher: src.series_publisher,
-			},
-		];
-	});
-
-	return { items, total, page: safePage, pageSize, totalPages };
+	return { items, total };
 }
 
 export type UpdateReadingProgressInput = {

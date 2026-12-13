@@ -94,6 +94,11 @@ describe("getSeriesIssues", () => {
 		return {
 			hits: { total: { value: 50, relation: "eq" }, hits },
 			aggregations: {
+				series: {
+					hits: {
+						hits: [{ _source: { series_id: "series-1", series_name: "Saga" } }],
+					},
+				},
 				reading_states: {
 					buckets: { read: { doc_count: 30 }, reading: { doc_count: 2 } },
 				},
@@ -120,6 +125,8 @@ describe("getSeriesIssues", () => {
 			).toHaveLength(visibleRead);
 			expect(result.readingTotals).toEqual({ read: 30, reading: 2 });
 			expect(result.total).toBe(50);
+			expect(result.series?.series_name).toBe("Saga");
+			expect(elasticState.search).toHaveBeenCalledTimes(1);
 			// Aggregations run over the whole series query; only hits are paged.
 			expect(elasticState.search).toHaveBeenCalledWith(
 				expect.objectContaining({
@@ -127,6 +134,7 @@ describe("getSeriesIssues", () => {
 					size: 24,
 					from: (page - 1) * 24,
 					aggs: {
+						series: { top_hits: expect.objectContaining({ size: 1 }) },
 						reading_states: {
 							filters: {
 								filters: {
@@ -141,6 +149,40 @@ describe("getSeriesIssues", () => {
 		},
 	);
 
+	test("keeps the series identity even when there are no visible cards", async () => {
+		const response = pageOfFiftyIssueSeries(1, 24);
+		response.hits.hits = [];
+		elasticState.search.mockResolvedValueOnce(response);
+
+		const result = await queries.getSeriesIssues("series-1");
+
+		expect(result.items).toEqual([]);
+		expect(result.series).toMatchObject({
+			series_id: "series-1",
+			series_name: "Saga",
+		});
+		expect(elasticState.search).toHaveBeenCalledTimes(1);
+	});
+
+	test("fetches the reported last page of a library series on overflow", async () => {
+		elasticState.search
+			.mockResolvedValueOnce(pageOfFiftyIssueSeries(9, 24))
+			.mockResolvedValueOnce(pageOfFiftyIssueSeries(3, 24));
+
+		const result = await queries.getSeriesIssues("series-1", 9);
+
+		expect(result).toMatchObject({
+			page: 3,
+			totalPages: 3,
+			series: { series_name: "Saga" },
+		});
+		expect(result.items.map((issue) => issue.issue_number)).toEqual([49, 50]);
+		expect(elasticState.search).toHaveBeenCalledTimes(2);
+		expect(elasticState.search).toHaveBeenLastCalledWith(
+			expect.objectContaining({ from: 48, size: 24 }),
+		);
+	});
+
 	test("reports zero totals when the aggregation is missing", async () => {
 		elasticState.search.mockResolvedValueOnce({
 			hits: { total: { value: 0, relation: "eq" }, hits: [] },
@@ -149,6 +191,80 @@ describe("getSeriesIssues", () => {
 		const result = await queries.getSeriesIssues("series-1");
 
 		expect(result.readingTotals).toEqual({ read: 0, reading: 0 });
+	});
+});
+
+describe("series browsing", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	function seriesPage(total: number, ids: string[] = []) {
+		return {
+			hits: { hits: ids.map((series_id) => ({ _source: { series_id } })) },
+			aggregations: { total_series: { value: total } },
+		};
+	}
+
+	test("does not advertise or fetch pages beyond the result window", async () => {
+		elasticState.search.mockResolvedValueOnce(seriesPage(30_000, ["last"]));
+
+		const result = await queries.getAllSeries(99999, 24);
+
+		expect(elasticState.search).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ from: 9984, size: 16 }),
+		);
+		expect(result).toMatchObject({
+			page: 417,
+			totalPages: 417,
+			pageSize: 24,
+			total: 30_000,
+		});
+	});
+
+	test("normalizes invalid numbers and returns an empty first page without a retry", async () => {
+		elasticState.search.mockResolvedValueOnce(seriesPage(0));
+
+		const result = await queries.getAllSeries(NaN, Infinity);
+
+		expect(elasticState.search).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ from: 0, size: 24 }),
+		);
+		expect(result).toMatchObject({ page: 1, totalPages: 0, items: [] });
+	});
+
+	test("returns the actual last search page with filters and sort intact", async () => {
+		elasticState.search
+			.mockResolvedValueOnce(seriesPage(25))
+			.mockResolvedValueOnce(seriesPage(25, ["s25"]));
+
+		const result = await queries.searchLibrarySeries(
+			"Saga",
+			9,
+			24,
+			"title-desc",
+			{ readingState: "read" },
+		);
+
+		expect(result).toMatchObject({
+			page: 2,
+			totalPages: 2,
+			items: [{ series_id: "s25" }],
+		});
+		expect(elasticState.search).toHaveBeenCalledTimes(2);
+		expect(elasticState.search).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				from: 24,
+				size: 24,
+				query: {
+					bool: expect.objectContaining({
+						filter: [{ term: { reading_state: "read" } }],
+						minimum_should_match: 1,
+					}),
+				},
+				sort: expect.arrayContaining([{ "series_name.keyword": "desc" }]),
+			}),
+		);
 	});
 });
 

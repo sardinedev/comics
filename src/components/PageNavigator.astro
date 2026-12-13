@@ -1,6 +1,8 @@
 ---
 import Icon from "@components/Icon/Icon.astro";
 
+import { browseUrl } from "@lib/browsing";
+
 type Props = {
 	numberOfPages: number;
 	currentPage: number;
@@ -9,9 +11,7 @@ type Props = {
 const { numberOfPages, currentPage } = Astro.props;
 
 function pageUrl(page: number) {
-	const params = new URLSearchParams(Astro.url.searchParams);
-	params.set("page", String(page));
-	return `${Astro.url.pathname}?${params.toString()}`;
+	return browseUrl(Astro.url, "page", String(page));
 }
 
 let pagesArray: (string | number)[] = [];

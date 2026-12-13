@@ -2,6 +2,7 @@
 import { Image } from "astro:assets";
 import CoverBadge from "@components/CoverBadge.astro";
 import Icon from "@components/Icon/Icon.astro";
+import { browseUrl } from "@lib/browsing";
 import { thumbHashToBase64 } from "@util/thumbHashToBase64";
 
 type IssueCoverLeaf = {
@@ -126,7 +127,7 @@ if (props.type === "Issue") {
 				</span>
 				{props.year && (
 					<a
-						href={`/series?year=${props.year}&page=1`}
+						href={browseUrl(Astro.url, "year", props.year, "/series")}
 						class="text-xs text-slate-500 hover:text-amber-500 transition-colors"
 					>
 						{props.year}

@@ -13,28 +13,32 @@ import {
 	getIssuesFromVolume,
 	getVolumeDetails,
 } from "@data/comicvine/comicvine";
-import type { ComicvineVolume } from "@data/comicvine/comicvine.types";
+import type {
+	ComicvineIssues,
+	ComicvineVolume,
+} from "@data/comicvine/comicvine.types";
 import { getSeriesCacheManifest, getSeriesIssues } from "@data/elastic/queries";
 import Layout from "@layouts/Layout.astro";
+import {
+	BROWSE_PAGE_SIZE,
+	browseParams,
+	browseUrl,
+	pageCount,
+	pageWindow,
+} from "@lib/browsing";
 import { readPercent } from "@util/seriesReading";
 
 const { id } = Astro.params;
 
 if (!id) return Astro.redirect("/series");
 
-const currentPage = parseInt(Astro.url.searchParams.get("page") || "1", 10);
-const CV_PAGE_SIZE = 24;
-const {
-	series,
-	items: issues,
-	readingTotals,
-	totalPages,
-	total,
-} = await getSeriesIssues(id, currentPage, CV_PAGE_SIZE);
+const { page } = browseParams(Astro.url.searchParams);
+const library = await getSeriesIssues(id, page, BROWSE_PAGE_SIZE);
+const { series, items: issues, readingTotals, total } = library;
+let { page: currentPage, totalPages } = library;
 
 let cvVolume: ComicvineVolume | null = null;
-let cvPageIssues: Awaited<ReturnType<typeof getIssuesFromVolume>> = [];
-let cvTotalPages = 0;
+let cvPageIssues: ComicvineIssues[] = [];
 
 if (!series) {
 	try {
@@ -44,10 +48,12 @@ if (!series) {
 	}
 	if (!cvVolume) return Astro.redirect("/series");
 
-	const offset = (currentPage - 1) * CV_PAGE_SIZE;
+	const count = cvVolume.count_of_issues ?? 0;
+	const window = pageWindow(page, BROWSE_PAGE_SIZE, count);
+	currentPage = window.page;
+	totalPages = pageCount(count, window.pageSize);
 	cvPageIssues =
-		(await getIssuesFromVolume(id, offset))?.slice(0, CV_PAGE_SIZE) ?? [];
-	cvTotalPages = Math.ceil((cvVolume.count_of_issues ?? 0) / CV_PAGE_SIZE);
+		(await getIssuesFromVolume(id, window.from, window.size)) ?? [];
 }
 
 /**
@@ -191,7 +197,7 @@ const cover2 = issues[1]?.issue_cover_url ?? null;
 				<div class="flex flex-wrap items-center gap-4 text-sm text-slate-400">
 					{publisher && (
 						<a
-							href={`/series?publisher=${encodeURIComponent(publisher)}&page=1`}
+							href={browseUrl(Astro.url, "publisher", publisher, "/series")}
 							class="hover:text-amber-500 transition-colors"
 						>
 							{publisher}
@@ -201,7 +207,7 @@ const cover2 = issues[1]?.issue_cover_url ?? null;
 						<>
 							<span class="text-slate-700">·</span>
 							<a
-								href={`/series?year=${year}&page=1`}
+								href={browseUrl(Astro.url, "year", year, "/series")}
 								class="hover:text-amber-500 transition-colors"
 							>
 								{year}
@@ -283,7 +289,7 @@ const cover2 = issues[1]?.issue_cover_url ?? null;
 	)}
 
 	<!-- ComicVine fallback: same issue grid with real covers -->
-	{cvVolume && cvPageIssues && cvPageIssues.length > 0 && (
+	{cvPageIssues.length > 0 && (
 		<CoverGrid>
 			{cvPageIssues.map((issue) => (
 				<CoverLeaf
@@ -298,10 +304,7 @@ const cover2 = issues[1]?.issue_cover_url ?? null;
 		</CoverGrid>
 	)}
 
-	{issues.length > 0 && (
+	{(series ? issues.length > 0 : totalPages > 1) && (
 		<PageNavigator numberOfPages={totalPages} currentPage={currentPage} />
-	)}
-	{cvVolume && cvTotalPages > 1 && (
-		<PageNavigator numberOfPages={cvTotalPages} currentPage={currentPage} />
 	)}
 </Layout>

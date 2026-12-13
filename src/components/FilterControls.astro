@@ -1,6 +1,8 @@
 ---
 import Icon from "@components/Icon/Icon.astro";
 
+import { browseParams, browseUrl } from "@lib/browsing";
+
 type Props = {
 	filterOptions: { publishers: string[]; years: string[] };
 	showReadingState?: boolean;
@@ -8,19 +10,10 @@ type Props = {
 
 const { filterOptions, showReadingState = true } = Astro.props;
 
-const publisher = Astro.url.searchParams.get("publisher") ?? undefined;
-const year = Astro.url.searchParams.get("year") ?? undefined;
-const readingState = Astro.url.searchParams.get("state") ?? undefined;
-
+const { publisher, year, readingState } = browseParams(
+	Astro.url.searchParams,
+).filters;
 const activeCount = [publisher, year, readingState].filter(Boolean).length;
-
-function filterUrl(key: string, value: string | null) {
-	const params = new URLSearchParams(Astro.url.searchParams);
-	if (value) params.set(key, value);
-	else params.delete(key);
-	params.set("page", "1");
-	return `?${params.toString()}`;
-}
 ---
 
 <button
@@ -63,7 +56,7 @@ function filterUrl(key: string, value: string | null) {
 						const active = (readingState ?? "") === val;
 						return (
 							<a
-								href={filterUrl("state", val || null)}
+								href={browseUrl(Astro.url, "state", val || null)}
 								class:list={[
 									"px-3 py-1.5 text-xs font-bold uppercase tracking-widest border transition-colors",
 									active
@@ -86,7 +79,7 @@ function filterUrl(key: string, value: string | null) {
 				</span>
 				<div class="flex flex-wrap gap-2">
 					<a
-						href={filterUrl("publisher", null)}
+						href={browseUrl(Astro.url, "publisher", null)}
 						class:list={[
 							"px-3 py-1.5 text-xs font-bold uppercase tracking-widest border transition-colors",
 							!publisher
@@ -98,7 +91,7 @@ function filterUrl(key: string, value: string | null) {
 					</a>
 					{filterOptions.publishers.map((pub) => (
 						<a
-							href={filterUrl("publisher", pub)}
+							href={browseUrl(Astro.url, "publisher", pub)}
 							class:list={[
 								"px-3 py-1.5 text-xs font-bold uppercase tracking-widest border transition-colors",
 								publisher === pub
@@ -120,7 +113,7 @@ function filterUrl(key: string, value: string | null) {
 				</span>
 				<div class="flex flex-wrap gap-2">
 					<a
-						href={filterUrl("year", null)}
+						href={browseUrl(Astro.url, "year", null)}
 						class:list={[
 							"px-3 py-1.5 text-xs font-bold uppercase tracking-widest border transition-colors",
 							!year
@@ -132,7 +125,7 @@ function filterUrl(key: string, value: string | null) {
 					</a>
 					{filterOptions.years.map((y) => (
 						<a
-							href={filterUrl("year", y)}
+							href={browseUrl(Astro.url, "year", y)}
 							class:list={[
 								"px-3 py-1.5 text-xs font-bold uppercase tracking-widest border transition-colors",
 								year === y

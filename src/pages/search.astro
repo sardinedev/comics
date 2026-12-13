@@ -7,90 +7,29 @@ import FilterControls from "@components/FilterControls.astro";
 import PageHeading from "@components/PageHeading.astro";
 import PageNavigator from "@components/PageNavigator.astro";
 import SortControls from "@components/SortControls.astro";
-import { searchVolumes } from "@data/comicvine/comicvine";
-import {
-	getSeriesFilterOptions,
-	type SeriesFilters,
-	type SeriesSort,
-	searchLibrarySeries,
-} from "@data/elastic/queries";
+import { getSeriesFilterOptions } from "@data/elastic/queries";
+import { searchSeries } from "@data/search";
 import Layout from "@layouts/Layout.astro";
+import { browseParams } from "@lib/browsing";
 
 const q = Astro.url.searchParams.get("q")?.trim() ?? "";
-const page = Math.max(
-	1,
-	parseInt(Astro.url.searchParams.get("page") ?? "1", 10),
-);
+const {
+	page: requestedPage,
+	sort,
+	filters,
+} = browseParams(Astro.url.searchParams);
 
-const validSorts: SeriesSort[] = [
-	"title-asc",
-	"title-desc",
-	"date-asc",
-	"date-desc",
-];
-const sortParam = Astro.url.searchParams.get("sort") as SeriesSort;
-const sort: SeriesSort | undefined = validSorts.includes(sortParam)
-	? sortParam
-	: undefined;
-
-const validStates = ["unread", "reading", "read"] as const;
-const stateParam = Astro.url.searchParams.get("state");
-const filters: SeriesFilters = {
-	publisher: Astro.url.searchParams.get("publisher") || undefined,
-	year: Astro.url.searchParams.get("year") || undefined,
-	readingState: validStates.includes(stateParam as (typeof validStates)[number])
-		? (stateParam as SeriesFilters["readingState"])
-		: undefined,
-};
-
-const PAGE_SIZE = 24;
-
-let libraryResults: Awaited<ReturnType<typeof searchLibrarySeries>> = {
-	items: [],
-	total: 0,
-	page: 1,
-	pageSize: PAGE_SIZE,
-	totalPages: 0,
-};
-let cvResults: {
-	id: number;
-	name: string;
-	start_year: string;
-	publisher?: string;
-	cover_url?: string;
-}[] = [];
-let cvTotal = 0;
-let filterOptions = { publishers: [] as string[], years: [] as string[] };
-
-if (q.length >= 2) {
-	[libraryResults, { results: cvResults, total: cvTotal }, filterOptions] =
-		await Promise.all([
-			searchLibrarySeries(q, page, PAGE_SIZE, sort, filters),
-			searchVolumes(q, PAGE_SIZE, (page - 1) * PAGE_SIZE).then(
-				({ results, total }) => ({
-					// Year/publisher filters are not forwarded to ComicVine: combining name with
-					// other filter conditions switches name matching from substring to exact match,
-					// breaking results. CV results always show all matches for the query.
-					results: results.map((v) => ({
-						id: v.id,
-						name: v.name,
-						start_year: v.start_year,
-						publisher: v.publisher?.name,
-						cover_url: v.image?.small_url,
-					})),
-					total,
-				}),
-			),
-			getSeriesFilterOptions(),
-		]);
-}
-
-const totalPages = Math.max(
-	libraryResults.totalPages,
-	Math.ceil(cvTotal / PAGE_SIZE),
-	1,
-);
-
+const [results, filterOptions] =
+	q.length >= 2
+		? await Promise.all([
+				searchSeries(q, requestedPage, sort, filters),
+				getSeriesFilterOptions(),
+			])
+		: [null, { publishers: [], years: [] }];
+const libraryResults = results?.library ?? { items: [], total: 0 };
+const cvResults = results?.comicvine.results ?? [];
+const page = results?.page ?? 1;
+const totalPages = results?.totalPages || 1;
 const hasResults = libraryResults.items.length > 0 || cvResults.length > 0;
 ---
 
@@ -99,6 +38,12 @@ const hasResults = libraryResults.items.length > 0 || cvResults.length > 0;
 		<EyebrowLabel class="mb-1">Search results</EyebrowLabel>
 		<PageHeading>{q || "Search"}</PageHeading>
 		<form method="get" action="/search" class="mt-4 flex gap-2">
+			{Array.from(
+				Astro.url.searchParams,
+				([key, value]) =>
+					key !== "q" &&
+					key !== "page" && <input type="hidden" name={key} value={value} />,
+			)}
 			<input
 				type="search"
 				name="q"
@@ -129,7 +74,7 @@ const hasResults = libraryResults.items.length > 0 || cvResults.length > 0;
 			>
 				<p class="text-xs text-slate-500">
 					Page <span class="font-semibold text-slate-300">{page}</span> of{" "}
-					<span class="font-semibold text-slate-300">{totalPages || 1}</span>
+					<span class="font-semibold text-slate-300">{totalPages}</span>
 				</p>
 				<div class="flex items-center gap-2">
 					<FilterControls filterOptions={filterOptions} />
@@ -181,7 +126,7 @@ const hasResults = libraryResults.items.length > 0 || cvResults.length > 0;
 							<h2 class="text-2xl tracking-tight text-white">On ComicVine</h2>
 						</div>
 						<span class="text-xs font-bold uppercase tracking-widest text-slate-500">
-							{cvTotal} series
+							{results?.comicvine.total} series
 						</span>
 					</div>
 					<CoverGrid>
@@ -191,7 +136,7 @@ const hasResults = libraryResults.items.length > 0 || cvResults.length > 0;
 								id={String(v.id)}
 								name={v.name}
 								year={v.start_year}
-								cover={v.cover_url}
+								cover={v.image?.small_url}
 							/>
 						))}
 					</CoverGrid>
