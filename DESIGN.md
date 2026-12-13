@@ -154,7 +154,7 @@ subtle-ring: 0.10
 faint-ring: 0.05
 accent-ring: 0.40
 accent-wash: 0.10
-hero-art-wash: 0.30
+hero-art-wash: 0.15
 components:
 app-shell:
 backgroundColor: "{colors.background}"
@@ -356,7 +356,7 @@ Every piece of meaningful text must reach 4.5:1 against the surface it sits on (
 | #475569 | 2.66:1     | 2.36:1     | 1.93:1     |
 | #334155 | 1.95:1     | 1.72:1     | 1.41:1     |
 
-This makes #94A3B8 the quietest value allowed for small meaningful text. Never use #64748B or anything darker for small labels, metadata, placeholders, or status copy. Separator glyphs stay #334155 and are hidden from assistive technology with `aria-hidden="true"`; disabled controls are exempt from the minimum but must not be the only way information is conveyed. Over the home hero's cover-art wash, body copy and secondary heading text use #CBD5E1, because the wash can lighten the surface well beyond #0F172A. The warm-to-magenta brand colors are supporting identity colors for the mark only; they should not replace amber as the product interaction color.
+This makes #94A3B8 the quietest value allowed for small meaningful text. Never use #64748B or anything darker for small labels, metadata, placeholders, or status copy. Separator glyphs stay #334155 and are hidden from assistive technology with `aria-hidden="true"`; disabled controls are exempt from the minimum but must not be the only way information is conveyed. Small text on #334155 (the read badge, for example) needs #CBD5E1 or lighter: #94A3B8 only reaches 4.04:1 there. The home hero's cover-art wash stays at 15% opacity so that, even over a pure-white cover, amber (5.30:1) and #CBD5E1 (7.67:1) remain readable; its body copy and secondary heading text use #CBD5E1. The warm-to-magenta brand colors are supporting identity colors for the mark only; they should not replace amber as the product interaction color.
 
 ## Typography
 

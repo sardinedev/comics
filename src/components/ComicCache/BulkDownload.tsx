@@ -237,14 +237,14 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 					<div class="flex flex-col p-2">
 						<button
 							type="button"
-							class="group flex min-h-12 w-full items-center gap-3 px-3 py-3 text-left text-xs font-bold uppercase tracking-widest text-slate-300 transition-colors hover:bg-slate-800 hover:text-amber-500 disabled:cursor-not-allowed disabled:text-slate-600 disabled:hover:bg-transparent disabled:hover:text-slate-600"
+							class="flex min-h-12 w-full items-center gap-3 px-3 py-3 text-left text-xs font-bold uppercase tracking-widest text-slate-300 transition-colors hover:bg-slate-800 hover:text-amber-500 disabled:cursor-not-allowed disabled:text-slate-600 disabled:hover:bg-transparent disabled:hover:text-slate-600"
 							disabled={!canRunAction}
 							onClick={runAction}
 						>
 							<Icon name="sync" class="h-4 w-4 shrink-0" />
 							<span class="flex flex-col gap-1">
 								<span>{actionCopy.label}</span>
-								<span class="text-[10px] font-bold uppercase tracking-widest text-slate-400 group-disabled:text-slate-600">
+								<span class="text-[10px] font-bold uppercase tracking-widest text-slate-400">
 									{actionCopy.detail}
 								</span>
 							</span>

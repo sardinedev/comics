@@ -1,8 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const design = readFileSync(join(root, "DESIGN.md"), "utf8");
 
 function token(name: string): string {
@@ -82,39 +83,86 @@ function openingTag(source: string, index: number): string {
 	return source.slice(start, end + 1);
 }
 
-// Tailwind slate shades as documented in DESIGN.md. The darkest shades are
-// only used as text on amber, so they are not checked here.
+// Tailwind slate shades as documented in DESIGN.md.
 const SLATE: Record<string, string> = {
 	"300": "#CBD5E1",
 	"400": "#94A3B8",
 	"500": "#64748B",
 	"600": "#475569",
 	"700": "#334155",
+	"800": "#1E293B",
+	"900": "#0F172A",
+	"950": "#020617",
 };
-// Captures any variant prefix (`md:`, `placeholder:`, `group-disabled:`…) so
-// only inactive or transient states are exempt, not breakpoints.
+// Captures any variant prefix (`md:`, `placeholder:`, `hover:`…). Only
+// disabled-state variants are exempt; the darkest shades are only used as
+// text on amber, so they are not scanned.
 const SLATE_TEXT =
 	/(?<![\w:-])((?:[\w-]+:)*)(?:text|placeholder)-slate-(300|400|500|600|700)\b/g;
-const EXEMPT_VARIANT = /(?:^|[:-])(?:disabled|hover|focus|active):/;
+const DISABLED_VARIANT = /(?:^|:)(?:group-|peer-)?disabled:/;
+const OWN_BACKGROUND = /(?<![\w:-])bg-slate-(\d{3})(?![\w/-])/;
 const LARGE_TEXT = /(?<![\w:-])text-(?:2xl|[3-9]xl)\b/;
-// Lightest dark surface text sits on, so the check is the worst case.
-const worstSurface = token("surface-raised");
+// Without its own background, text may sit on any dark surface, so check the
+// lightest one.
+const lightestSurface = token("surface-raised");
+
+/** The quoted class string containing `index`. */
+function classString(source: string, index: number): string {
+	const start =
+		Math.max(...['"', "'", "`"].map((q) => source.lastIndexOf(q, index))) + 1;
+	const end = source.slice(index).search(/["'`]/) + index;
+	return source.slice(start, end);
+}
 
 describe("rendered text colors", () => {
-	test("slate text meets the WCAG minimum on every dark surface unless hidden", () => {
+	test("slate text meets the WCAG minimum on its background unless hidden or disabled", () => {
 		const violations: string[] = [];
 		for (const file of sourceFiles) {
 			const source = readFileSync(file, "utf8");
 			for (const match of source.matchAll(SLATE_TEXT)) {
-				if (EXEMPT_VARIANT.test(match[1])) continue;
+				if (DISABLED_VARIANT.test(match[1])) continue;
 				const tag = openingTag(source, match.index);
 				if (/aria-hidden="true"/.test(tag)) continue;
+				const own = classString(source, match.index).match(OWN_BACKGROUND);
+				const background = own ? SLATE[own[1]] : lightestSurface;
 				const minimum = LARGE_TEXT.test(tag) ? 3 : 4.5;
-				if (contrast(SLATE[match[2]], worstSurface) >= minimum) continue;
+				if (contrast(SLATE[match[2]], background) >= minimum) continue;
 				const line = source.slice(0, match.index).split("\n").length;
 				violations.push(`${relative(root, file)}:${line} ${match[0]}`);
 			}
 		}
 		expect(violations).toEqual([]);
 	});
+});
+
+describe("home hero cover-art wash", () => {
+	// The wash is a blurred cover at low opacity over the page background. A
+	// pure-white cover is the lightest surface the hero text can land on.
+	const home = readFileSync(join(root, "src/pages/index.astro"), "utf8");
+	const opacity = Number(home.match(/\bopacity-(\d+) blur-2xl\b/)?.[1]) / 100;
+
+	function washOverWhite(alpha: number): string {
+		const page = token("background");
+		return `#${[1, 3, 5]
+			.map((i) => {
+				const base = Number.parseInt(page.slice(i, i + 2), 16);
+				return Math.round(alpha * 255 + (1 - alpha) * base)
+					.toString(16)
+					.padStart(2, "0");
+			})
+			.join("")}`;
+	}
+
+	test("matches the documented hero-art-wash opacity", () => {
+		expect(design).toMatch(new RegExp(`^hero-art-wash: ${opacity}$`, "m"));
+	});
+
+	test.each(["primary", "text-secondary"])(
+		"%s text stays readable over a white cover",
+		(role) => {
+			expect(
+				contrast(token(role), washOverWhite(opacity)),
+			).toBeGreaterThanOrEqual(4.5);
+		},
+	);
 });

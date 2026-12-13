@@ -21,7 +21,11 @@ const { crumbs } = Astro.props as { crumbs: Crumb[] };
 			{crumb.url ? (
 				<a
 					href={crumb.url}
-					class="inline-flex items-center py-3 text-slate-400 hover:text-amber-500 transition-colors"
+					aria-current={i === crumbs.length - 1 ? "page" : undefined}
+					class:list={[
+						"inline-flex min-h-12 items-center transition-colors hover:text-amber-500",
+						i === crumbs.length - 1 ? "text-slate-300" : "text-slate-400",
+					]}
 				>
 					{crumb.title}
 				</a>
