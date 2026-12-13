@@ -1,7 +1,7 @@
 import { unzip } from "fflate";
 
 export const UNSUPPORTED_RAR =
-	"CBR (RAR) archives are unsupported. Convert this issue to CBZ (ZIP) or get a CBZ copy.";
+	"CBR (RAR) archives are unsupported. In Mylar, convert this issue to CBZ (ZIP) or replace it with a CBZ copy. If you have a saved copy, delete it in Downloads, then download the issue again.";
 export const CORRUPT_ZIP =
 	"This CBZ (ZIP) archive is corrupt or unreadable. Remove any saved copy and download it again.";
 

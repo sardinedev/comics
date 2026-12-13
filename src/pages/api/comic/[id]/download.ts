@@ -50,10 +50,16 @@ export const GET: APIRoute = async ({ params }) => {
 	}
 
 	if (archiveType(data) === "rar") {
-		return Response.json({ error: UNSUPPORTED_RAR }, { status: 415 });
+		return new Response(JSON.stringify({ error: UNSUPPORTED_RAR }), {
+			status: 415,
+			headers: { "Content-Type": "application/json" },
+		});
 	}
 	if (data.length < 4) {
-		return Response.json({ error: CORRUPT_ZIP }, { status: 422 });
+		return new Response(JSON.stringify({ error: CORRUPT_ZIP }), {
+			status: 422,
+			headers: { "Content-Type": "application/json" },
+		});
 	}
 
 	const body = new Uint8Array(data).buffer;

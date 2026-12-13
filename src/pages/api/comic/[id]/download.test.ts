@@ -38,6 +38,7 @@ describe("download API issue lookup", () => {
 		const response = await getIssue();
 
 		expect(response.status).toBe(415);
+		expect(response.headers.get("Content-Type")).toBe("application/json");
 		expect((await response.json()).error).toMatch(/CBR.*RAR.*CBZ.*ZIP/i);
 	});
 
@@ -47,6 +48,7 @@ describe("download API issue lookup", () => {
 		);
 		const response = await getIssue();
 		expect(response.status).toBe(422);
+		expect(response.headers.get("Content-Type")).toBe("application/json");
 		expect((await response.json()).error).toMatch(/CBZ.*corrupt/i);
 	});
 

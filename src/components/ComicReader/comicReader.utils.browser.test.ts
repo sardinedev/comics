@@ -87,7 +87,9 @@ describe("extractPages", () => {
 
 	test("explains how to replace an unsupported cached RAR", async () => {
 		const rar = Uint8Array.of(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0);
-		await expect(extractPages(rar)).rejects.toThrow(/CBR.*RAR.*CBZ.*ZIP/i);
+		await expect(extractPages(rar)).rejects.toThrow(
+			/CBR.*RAR.*CBZ.*ZIP.*delete.*Downloads.*download.*again/i,
+		);
 	});
 
 	test("identifies a broken ZIP as corrupt", async () => {

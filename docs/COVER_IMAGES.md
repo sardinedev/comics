@@ -17,7 +17,7 @@ For issues with `status: "Downloaded"`:
 
 The reader supports CBZ (ZIP) archives containing JPEG, PNG, WebP or GIF images. It ignores non-image entries, hidden files and directories, and `__MACOSX` folders at any depth. Full paths sort in natural order without regard to case, so `Part2/2.JPG` precedes `Part2/10.jpg` and `Part10/001.jpg`. When paths differ only by case or number padding, the original path breaks the tie. Existing cached covers stay in place until regenerated.
 
-CBR (RAR) files need conversion to CBZ or replacement with a ZIP-based copy. Renaming the extension does not convert the archive. The download endpoint returns HTTP 415 for RAR. If a ZIP is corrupt, remove any saved copy and download it again. Cover extraction falls back to remote artwork when it cannot read a page.
+CBR (RAR) archives are unsupported. In Mylar, convert this issue to CBZ (ZIP) or replace it with a CBZ copy. If you have a saved copy, delete it in Downloads, then download the issue again. Renaming the extension does not convert the archive. The download endpoint returns HTTP 415 for RAR. If a ZIP is corrupt, remove any saved copy and download it again. Cover extraction falls back to remote artwork when it cannot read a page.
 
 ### Non-downloaded issues (ComicVine direct)
 
