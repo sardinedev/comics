@@ -5,10 +5,46 @@ import type { ComicvineSingleIssueResponse } from "../comicvine/comicvine.types"
 process.env.ELASTIC_API_KEY = "test-api-key";
 process.env.ELASTIC_URL = "http://localhost:9200";
 
+type StoredIssue = Record<string, unknown>;
+
 const elasticState = {
 	bulk: vi.fn(),
-	search: vi.fn(),
+	mget: vi.fn(),
+	/** In-memory `issues` index backing the default bulk and mget mocks. */
+	store: new Map<string, StoredIssue>(),
 };
+
+type BulkRequest = { body: unknown[] };
+type MgetRequest = { ids: string[]; _source: string[] };
+
+function applyBulk({ body }: BulkRequest) {
+	for (let i = 0; i < body.length; i += 2) {
+		const { update } = body[i] as { update: { _id: string } };
+		const { doc, upsert } = body[i + 1] as {
+			doc: StoredIssue;
+			upsert: StoredIssue;
+		};
+		const existing = elasticState.store.get(update._id);
+		elasticState.store.set(
+			update._id,
+			existing ? { ...existing, ...doc } : { ...upsert },
+		);
+	}
+	return { took: 1, errors: false, items: [] };
+}
+
+function readMget({ ids, _source }: MgetRequest) {
+	return {
+		docs: ids.map((id) => {
+			const stored = elasticState.store.get(id);
+			if (!stored) return { _index: "issues", _id: id, found: false };
+			const source = Object.fromEntries(
+				_source.filter((key) => key in stored).map((key) => [key, stored[key]]),
+			);
+			return { _index: "issues", _id: id, found: true, _source: source };
+		}),
+	};
+}
 
 type ComicvineIssueOverrides = Partial<
 	Omit<ComicvineSingleIssueResponse, "image" | "volume">
@@ -80,7 +116,7 @@ vi.mock("@elastic/elasticsearch", () => {
 	return {
 		Client: class {
 			bulk = (...args: unknown[]) => elasticState.bulk(...args);
-			search = (...args: unknown[]) => elasticState.search(...args);
+			mget = (...args: unknown[]) => elasticState.mget(...args);
 			indices = {};
 		},
 	};
@@ -123,16 +159,14 @@ describe("syncMylarToElastic", () => {
 		vi.useFakeTimers();
 		vi.clearAllMocks();
 
-		elasticState.bulk.mockResolvedValue({
-			took: 1,
-			errors: false,
-			items: [],
-		});
-
-		// Default: no issues already enriched
-		elasticState.search.mockResolvedValue({
-			hits: { hits: [] },
-		});
+		// Default: an empty index that keeps what each sync writes
+		elasticState.store.clear();
+		elasticState.bulk.mockImplementation(async (request: BulkRequest) =>
+			applyBulk(request),
+		);
+		elasticState.mget.mockImplementation(async (request: MgetRequest) =>
+			readMget(request),
+		);
 
 		mockedMylarGetAllSeries.mockResolvedValue({
 			result: "success",
@@ -321,17 +355,225 @@ describe("syncMylarToElastic", () => {
 		expect(payload.doc.characters).toEqual(["Alana", "Marko"]);
 	});
 
-	it("skips ComicVine call for issues already enriched", async () => {
-		elasticState.search.mockResolvedValue({
-			hits: { hits: [{ _source: { issue_id: "i1" } }] },
-		});
-
-		await sync.syncMylarToElastic({
+	async function runEnrichmentSync(
+		options: Parameters<typeof sync.syncMylarToElastic>[0] = {},
+	) {
+		const syncPromise = sync.syncMylarToElastic({
 			refresh: "false",
 			enrichFromComicVine: true,
+			...options,
+		});
+		// Attach a handler now so a rejection is not reported as unhandled
+		// while the throttle timers run.
+		syncPromise.catch(() => {});
+		await vi.runAllTimersAsync();
+		return syncPromise;
+	}
+
+	it("marks successful enrichment explicitly", async () => {
+		await runEnrichmentSync();
+
+		expect(elasticState.store.get("i1")).toMatchObject({
+			comicvine_enriched_at: expect.any(String),
+			issue_date: "2026-01-03",
+			issue_date_source: "comicvine",
+		});
+	});
+
+	it("skips ComicVine call for issues already enriched", async () => {
+		elasticState.store.set("i1", {
+			comicvine_enriched_at: "2026-01-04T00:00:00.000Z",
 		});
 
+		await runEnrichmentSync();
+
 		expect(comicvine.getComicIssueDetails).not.toHaveBeenCalled();
+	});
+
+	it("does not enrich an issue with zero character credits again", async () => {
+		mockedGetComicIssueDetails.mockResolvedValue(
+			comicvineIssue({ store_date: "2026-01-03", character_credits: [] }),
+		);
+
+		await runEnrichmentSync();
+		expect(elasticState.store.get("i1")?.characters).toEqual([]);
+
+		await runEnrichmentSync();
+		expect(comicvine.getComicIssueDetails).toHaveBeenCalledTimes(1);
+	});
+
+	it("treats issues enriched before the marker existed as complete", async () => {
+		elasticState.store.set("i1", { characters: [] });
+
+		await runEnrichmentSync();
+
+		expect(comicvine.getComicIssueDetails).not.toHaveBeenCalled();
+	});
+
+	it("looks up completion by issue ID beyond 10,000 documents", async () => {
+		const issues = Array.from({ length: 10_001 }, (_, index) => ({
+			id: `i${index}`,
+			number: String(index),
+		}));
+		for (const { id } of issues) {
+			elasticState.store.set(id, {
+				comicvine_enriched_at: "2026-01-04T00:00:00.000Z",
+			});
+		}
+		elasticState.store.delete("i10000");
+		mockedMylarGetSeries.mockResolvedValue({
+			result: "success",
+			data: { comic: [{ id: "s1" }], issues },
+		});
+
+		await runEnrichmentSync();
+
+		expect(elasticState.mget).toHaveBeenCalledWith(
+			expect.objectContaining({ ids: issues.map(({ id }) => id) }),
+		);
+		expect(comicvine.getComicIssueDetails).toHaveBeenCalledTimes(1);
+		expect(comicvine.getComicIssueDetails).toHaveBeenCalledWith("i10000");
+	});
+
+	it("keeps enriched values and reading progress through a fast sync", async () => {
+		await runEnrichmentSync();
+		const enriched = { ...elasticState.store.get("i1") };
+
+		// The reader records progress between the two syncs.
+		elasticState.store.set("i1", {
+			...enriched,
+			reading_state: "reading",
+			current_page: 7,
+		});
+		mockedMylarGetSeries.mockResolvedValue({
+			result: "success",
+			data: {
+				comic: [{ id: "s1", name: "Saga" }],
+				issues: [
+					{
+						id: "i1",
+						number: "1",
+						imageURL: "http://example.com/i1-mylar.jpg",
+						releaseDate: "2026-02-01",
+						status: "Downloaded",
+					},
+				],
+			},
+		});
+
+		await sync.syncMylarToElastic({ refresh: "false" });
+
+		const { doc } = elasticState.bulk.mock.calls[1][0].body[1];
+		expect(doc).not.toHaveProperty("issue_date");
+		expect(elasticState.store.get("i1")).toMatchObject({
+			issue_date: "2026-01-03",
+			issue_date_source: "comicvine",
+			issue_description: "desc",
+			characters: ["Alana", "Marko"],
+			comicvine_enriched_at: enriched.comicvine_enriched_at,
+			reading_state: "reading",
+			current_page: 7,
+		});
+	});
+
+	it("keeps following Mylar dates when ComicVine has no store date", async () => {
+		mockedGetComicIssueDetails.mockResolvedValue(
+			comicvineIssue({ store_date: "" }),
+		);
+		await runEnrichmentSync();
+		expect(elasticState.store.get("i1")).toMatchObject({
+			issue_date: "2026-01-01",
+			issue_date_source: "mylar",
+		});
+
+		mockedMylarGetSeries.mockResolvedValue({
+			result: "success",
+			data: {
+				comic: [{ id: "s1" }],
+				issues: [{ id: "i1", number: "1", releaseDate: "2026-02-01" }],
+			},
+		});
+		await sync.syncMylarToElastic({ refresh: "false" });
+
+		expect(elasticState.store.get("i1")?.issue_date).toBe("2026-02-01");
+	});
+
+	it("retries an issue whose enrichment failed", async () => {
+		mockedGetComicIssueDetails.mockRejectedValueOnce(
+			new Error("ComicVine API rate limit"),
+		);
+
+		await expect(runEnrichmentSync()).rejects.toThrow(
+			"ComicVine API rate limit",
+		);
+		expect(elasticState.store.get("i1")).toBeUndefined();
+
+		await runEnrichmentSync();
+
+		expect(comicvine.getComicIssueDetails).toHaveBeenCalledTimes(2);
+		expect(elasticState.store.get("i1")?.comicvine_enriched_at).toEqual(
+			expect.any(String),
+		);
+	});
+
+	it("saves enrichment fetched before a failure and retries only the failed issue", async () => {
+		mockedMylarGetSeries.mockResolvedValue({
+			result: "success",
+			data: {
+				comic: [{ id: "s1" }],
+				issues: [
+					{ id: "i1", number: "1" },
+					{ id: "i2", number: "2" },
+				],
+			},
+		});
+		mockedGetComicIssueDetails
+			.mockResolvedValueOnce(comicvineIssue({ store_date: "2026-01-03" }))
+			.mockRejectedValueOnce(new Error("ComicVine API rate limit"));
+
+		await expect(runEnrichmentSync()).rejects.toThrow(
+			"ComicVine API rate limit",
+		);
+		expect(elasticState.store.get("i1")?.comicvine_enriched_at).toEqual(
+			expect.any(String),
+		);
+		expect(elasticState.store.has("i2")).toBe(false);
+
+		await runEnrichmentSync();
+
+		expect(mockedGetComicIssueDetails.mock.calls.map(([id]) => id)).toEqual([
+			"i1",
+			"i2",
+			"i2",
+		]);
+	});
+
+	it("treats a missing index as having no indexed issues", async () => {
+		elasticState.mget.mockResolvedValue({
+			docs: [
+				{
+					_index: "issues",
+					_id: "i1",
+					error: { type: "index_not_found_exception" },
+				},
+			],
+		});
+
+		await runEnrichmentSync();
+
+		expect(comicvine.getComicIssueDetails).toHaveBeenCalledWith("i1");
+	});
+
+	it("fails instead of guessing when indexed state cannot be read", async () => {
+		elasticState.mget.mockResolvedValue({
+			docs: [{ _index: "issues", _id: "i1", error: { type: "shard_failure" } }],
+		});
+
+		await expect(runEnrichmentSync()).rejects.toThrow(
+			"Could not read document i1 from issues: shard_failure",
+		);
+		expect(comicvine.getComicIssueDetails).not.toHaveBeenCalled();
+		expect(elasticState.bulk).not.toHaveBeenCalled();
 	});
 
 	it("returns stats with correct counts", async () => {

@@ -1,7 +1,11 @@
+import type { ComicvineSingleIssueResponse } from "@data/comicvine/comicvine.types";
 import { ensureCoverCached, generateThumbHash } from "../../util/covers";
 import type { Issue, ReadingState } from "../comics.types";
 import { getComicIssueDetails } from "../comicvine/comicvine";
-import { elastic, elasticBulkUpsertDocuments } from "../elastic/elastic";
+import {
+	elasticBulkUpsertDocuments,
+	elasticGetDocumentsById,
+} from "../elastic/elastic";
 import { ISSUES_INDEX } from "../elastic/models/issue.model";
 import {
 	mylarGetAllSeries,
@@ -109,15 +113,38 @@ function optionalText(value: unknown): string | undefined {
 	return typeof value === "string" && value.trim() ? value : undefined;
 }
 
-function pickIssueDate(issue: MylarIssueDetails, comicVineStoreDate?: string) {
-	for (const value of [
-		comicVineStoreDate,
-		issue.releaseDate,
-		issue.issueDate,
-	]) {
-		const date = optionalText(value);
-		if (date && date !== "0000-00-00") return date;
-	}
+function validIssueDate(value: unknown): string | undefined {
+	const date = optionalText(value);
+	return date && date !== "0000-00-00" ? date : undefined;
+}
+
+/** Prefer the ComicVine store date, then Mylar's release and issue dates. */
+function pickIssueDate(
+	issue: MylarIssueDetails,
+	comicVineStoreDate: string | undefined,
+): Pick<Issue, "issue_date_source"> & { issue_date?: string } {
+	const comicVineDate = validIssueDate(comicVineStoreDate);
+	if (comicVineDate)
+		return { issue_date: comicVineDate, issue_date_source: "comicvine" };
+	const mylarDate =
+		validIssueDate(issue.releaseDate) ?? validIssueDate(issue.issueDate);
+	return mylarDate ? { issue_date: mylarDate, issue_date_source: "mylar" } : {};
+}
+
+type IndexedIssueState = Pick<
+	Issue,
+	"comicvine_enriched_at" | "issue_date_source" | "characters"
+>;
+
+/**
+ * ComicVine enrichment already succeeded. Issues enriched before
+ * `comicvine_enriched_at` existed are recognised by their stored
+ * `characters` array, which is present even when it is empty.
+ */
+function isEnriched(indexed: IndexedIssueState | undefined): boolean {
+	return (
+		Boolean(indexed?.comicvine_enriched_at) || indexed?.characters !== undefined
+	);
 }
 
 // Preserve fractional numbers and numeric prefixes such as "12A".
@@ -168,9 +195,10 @@ function buildIssueBaseDoc(
 		coverUrl?: string;
 		thumbHash?: string;
 		issueDescription?: string;
-		issueDate?: string;
+		issueDate: ReturnType<typeof pickIssueDate>;
 		addedToLibraryAt?: string;
 		characters?: string[];
+		comicVineEnrichedAt?: string;
 	},
 ): { doc: IssueElasticDoc; upsert: IssueElasticUpsert } {
 	const seriesInfo = buildSeriesInfo(series);
@@ -183,10 +211,11 @@ function buildIssueBaseDoc(
 		issue_number: toFloatIssueNumber(issue.number),
 		issue_name: optionalText(issue.name),
 		issue_description: opts.issueDescription,
-		issue_date: opts.issueDate,
+		...opts.issueDate,
 		issue_cover_url: opts.coverUrl,
 		issue_cover_thumb_hash: opts.thumbHash,
 		characters: opts.characters,
+		comicvine_enriched_at: opts.comicVineEnrichedAt,
 		...seriesInfo,
 		download_status: ISSUE_STATUSES.find((status) => status === issue.status),
 		added_to_library_at: opts.addedToLibraryAt,
@@ -277,7 +306,10 @@ function sleep(ms: number): Promise<void> {
  * Key behaviors:
  * - Uses `update` with `doc`/`upsert` to preserve user reading state
  * - Processes series sequentially to keep Mylar load predictable
- * - Enriches issues concurrently (configurable limit for rate limiting)
+ * - Enriches issues one at a time, throttled for the ComicVine rate limit
+ * - Marks successful enrichment with `comicvine_enriched_at` and never
+ *   fetches those issues again; a failed fetch leaves the issue eligible
+ * - Keeps a ComicVine store date when a run does not fetch ComicVine
  * - Removes undefined values from updates to avoid null overwrites
  *
  * @param options - Sync configuration
@@ -305,22 +337,6 @@ export async function syncMylarToElastic(
 		coversCached: 0,
 	};
 
-	// Pre-fetch IDs of issues already enriched with character data so we can skip
-	// them during enrichment — avoids re-hitting ComicVine for the full library
-	// on every nightly run (5000 issues would exhaust the 200 req/hour limit).
-	const alreadyEnrichedIds = new Set<string>();
-	if (options.enrichFromComicVine) {
-		const enrichedResp = await elastic.search<{ issue_id: string }>({
-			index: ISSUES_INDEX,
-			size: 10_000,
-			_source: ["issue_id"],
-			query: { exists: { field: "characters" } },
-		});
-		for (const hit of enrichedResp.hits.hits) {
-			if (hit._source?.issue_id) alreadyEnrichedIds.add(hit._source.issue_id);
-		}
-	}
-
 	// === TRANSFORM & LOAD: Process each series sequentially ===
 	// Sequential processing keeps Mylar load predictable (avoid overwhelming the API)
 	for (const seriesEntry of series) {
@@ -329,62 +345,84 @@ export async function syncMylarToElastic(
 		const seriesInfo = seriesDetailResp.data.comic[0];
 		const issues = seriesDetailResp.data.issues;
 
+		const indexedStates = await elasticGetDocumentsById<IndexedIssueState>(
+			ISSUES_INDEX,
+			issues.map((issue) => issue.id),
+			["comicvine_enriched_at", "issue_date_source", "characters"],
+		);
+
 		const issueDocs: {
 			id: string;
 			doc: IssueElasticDoc;
 			upsert: IssueElasticUpsert;
 		}[] = [];
 
-		for (const issue of issues) {
-			let coverUrl = optionalText(issue.imageURL);
-			let thumbHash: string | undefined;
-			let issueDescription: string | undefined;
-			let comicVineStoreDate: string | undefined;
-			let characters: string[] | undefined;
+		try {
+			for (const issue of issues) {
+				let coverUrl = optionalText(issue.imageURL);
+				let thumbHash: string | undefined;
+				let cv: ComicvineSingleIssueResponse | undefined;
+				const indexed = indexedStates.get(issue.id);
 
-			// Optional: Enrich with ComicVine metadata (better dates, descriptions, characters).
-			// Skips issues already enriched to stay within the 200 req/hour API limit.
-			// Throttled to 1 request per 20s (~180/hour) to avoid velocity blocks.
-			if (options.enrichFromComicVine && !alreadyEnrichedIds.has(issue.id)) {
-				const cv = await getComicIssueDetails(issue.id);
-				comicVineStoreDate = cv.store_date;
-				issueDescription = cv.description;
-				// Prefer ComicVine cover for remote, unless we cache local
-				coverUrl = cv.image?.original_url ?? coverUrl;
-				characters = cv.character_credits.map((c) => c.name);
-				stats.issuesEnriched += 1;
-				await sleep(20_000);
-			}
-
-			// Derive "added to library" timestamp from Mylar history
-			const addedToLibraryAt =
-				issue.status === "Downloaded"
-					? downloadedAtByIssueId.get(issue.id)
-					: undefined;
-
-			// Optional: Cache cover image locally
-			if (options.cacheCovers && issue.status === "Downloaded") {
-				const cached = await ensureCoverCached(issue.id);
-				if (cached) {
-					coverUrl = cached;
-					stats.coversCached += 1;
-					thumbHash = (await generateThumbHash(issue.id)) ?? undefined;
+				// Optional: Enrich with ComicVine metadata (better dates, descriptions, characters).
+				// Skips issues already enriched to stay within the 200 req/hour API limit.
+				// Throttled to 1 request per 20s (~180/hour) to avoid velocity blocks.
+				if (options.enrichFromComicVine && !isEnriched(indexed)) {
+					cv = await getComicIssueDetails(issue.id);
+					// Prefer ComicVine cover for remote, unless we cache local
+					coverUrl = cv.image?.original_url ?? coverUrl;
+					stats.issuesEnriched += 1;
+					await sleep(20_000);
 				}
+
+				// Derive "added to library" timestamp from Mylar history
+				const addedToLibraryAt =
+					issue.status === "Downloaded"
+						? downloadedAtByIssueId.get(issue.id)
+						: undefined;
+
+				// Optional: Cache cover image locally
+				if (options.cacheCovers && issue.status === "Downloaded") {
+					const cached = await ensureCoverCached(issue.id);
+					if (cached) {
+						coverUrl = cached;
+						stats.coversCached += 1;
+						thumbHash = (await generateThumbHash(issue.id)) ?? undefined;
+					}
+				}
+
+				// Keep a stored ComicVine date unless this run fetched a new one.
+				const keepStoredDate =
+					!cv && indexed?.issue_date_source === "comicvine";
+
+				const { doc, upsert } = buildIssueBaseDoc(issue, seriesInfo, {
+					nowIso,
+					coverUrl,
+					thumbHash,
+					issueDescription: cv?.description,
+					issueDate: keepStoredDate ? {} : pickIssueDate(issue, cv?.store_date),
+					addedToLibraryAt,
+					characters: cv?.character_credits.map((c) => c.name),
+					comicVineEnrichedAt: cv && nowIso,
+				});
+
+				issueDocs.push({
+					id: issue.id,
+					doc: removeUndefinedFields(doc),
+					upsert,
+				});
 			}
-
-			const issueDate = pickIssueDate(issue, comicVineStoreDate);
-
-			const { doc, upsert } = buildIssueBaseDoc(issue, seriesInfo, {
-				nowIso,
-				coverUrl,
-				thumbHash,
-				issueDescription,
-				issueDate,
-				addedToLibraryAt,
-				characters,
-			});
-
-			issueDocs.push({ id: issue.id, doc: removeUndefinedFields(doc), upsert });
+		} catch (error) {
+			// Keep the issues already built, including fetched ComicVine data,
+			// before stopping. The issue that failed stays eligible next run.
+			if (issueDocs.length > 0) {
+				await elasticBulkUpsertDocuments(ISSUES_INDEX, issueDocs, {
+					refresh: options.refresh,
+				}).catch((flushError) => {
+					console.error("Could not save issues before stopping", flushError);
+				});
+			}
+			throw error;
 		}
 
 		// Bulk upsert all issues for this series

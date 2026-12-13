@@ -33,7 +33,8 @@ export const issuesMappings: estypes.MappingTypeMapping = {
 			},
 		},
 		issue_description: { type: "text" },
-		issue_date: { type: "date" }, // ComicVine release date
+		issue_date: { type: "date" }, // ComicVine store date, else Mylar release date
+		issue_date_source: { type: "keyword" }, // comicvine | mylar
 		issue_cover_url: { type: "keyword" },
 		issue_page_count: { type: "integer" },
 
@@ -64,6 +65,7 @@ export const issuesMappings: estypes.MappingTypeMapping = {
 
 		// === CHARACTERS ===
 		characters: { type: "keyword" }, // Array of character names (from ComicVine enrichment)
+		comicvine_enriched_at: { type: "date" }, // Set once ComicVine enrichment succeeds
 
 		// === MYLAR STATUS ===
 		download_status: { type: "keyword" },
