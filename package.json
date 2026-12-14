@@ -43,7 +43,7 @@
 		"@vitest/browser-playwright": "5.1.2",
 		"@vitest/coverage-v8": "5.1.2",
 		"esbuild": "0.28.2",
-		"playwright": "1.65.2",
+		"playwright": "1.66.0",
 		"tsx": "4.23.15",
 		"typescript": "6.0.3",
 		"vitest": "5.1.2",
