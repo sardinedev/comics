@@ -71,13 +71,14 @@ Typical lifecycle:
 
 ### Single-flight policy
 
-Only one sync runs at a time. Each launch takes a lock file (`/tmp/comics-sync.lock` in the container; manual runs can set `SYNC_LOCK_FILE` to use another path) before doing any work:
+Only one sync runs at a time. Before doing any work, each launch takes a lock by listening on loopback port `47321` inside the container (`SYNC_LOCK_PORT` overrides it). Only one process can listen on a port at once:
 
 - **fast** skips straight away if another sync holds the lock. The next hourly run syncs the library again.
 - **full** waits up to 30 minutes for the running sync to finish (for example a 02:00 fast sync that overran), so the nightly enrichment isn't lost. If the lock is still held after that, it skips.
 - There is no fast sync at 03:00: the full sync does the same work, and the two would otherwise collide every night.
 - The lock is released when the sync finishes, whether it succeeded or failed.
-- If a sync process is killed before it can release the lock, the next launch takes the lock over: either the recorded PID no longer exists, or the lock hasn't been refreshed for 10 minutes (a running sync touches it every minute, which covers a PID reused by another process). The entrypoint also clears the lock on container start.
+- If a sync process is killed or crashes, the kernel closes its port, so there is no stale lock to clean up. A sync that hangs keeps the lock until it exits; the skipped/waiting lines name its PID and start time.
+- Manual runs inside the container (`docker exec … node dist/sync/sync-mylar-to-elastic.mjs`) share the same lock.
 
 ### Logs
 
@@ -91,7 +92,7 @@ Sync output goes to the container's stdout/stderr, so `docker logs <container>` 
 [sync] mode=fast event=failed duration_ms=1200 MylarRequestError: …   (stderr, exit code 1)
 ```
 
-`event=failed reason=lock-error` or `reason=lock-release-error` means the lock file itself couldn't be read or written. To find sync activity, filter on the prefix: `docker logs <container> 2>&1 | grep '\[sync\]'`.
+`event=failed reason=lock-error` means the lock port couldn't be opened for a reason other than another sync holding it. `holder=unknown` in a skipped line means something other than a sync is using the port. To find sync activity, filter on the prefix: `docker logs <container> 2>&1 | grep '\[sync\]'`.
 
 ## CDN
 

@@ -17,7 +17,7 @@ export const FULL_SYNC_LOCK_WAIT_MS = 30 * 60 * 1000;
  * Outcome of one scheduled sync launch.
  *
  * - `completed`: the sync body ran and resolved.
- * - `failed`: the lock could not be taken or released, or the sync body threw.
+ * - `failed`: the lock could not be taken or the sync body threw.
  * - `skipped`: another sync held the lock for the whole wait window.
  */
 export type ScheduledSyncOutcome = "completed" | "failed" | "skipped";
@@ -26,7 +26,7 @@ type SyncLogger = Pick<Console, "info" | "warn" | "error">;
 
 export type RunScheduledSyncOptions = {
 	mode: SyncMode;
-	lockPath: string;
+	lockPort: number;
 	run: () => Promise<unknown>;
 	/** Defaults to the policy for `mode`: fast skips, full waits 30 minutes. */
 	waitMs?: number;
@@ -34,8 +34,10 @@ export type RunScheduledSyncOptions = {
 	logger?: SyncLogger;
 };
 
-function describeHolder(holder: SyncLockHolder) {
-	return `holder_pid=${holder.pid} holder_mode=${holder.mode} holder_started_at=${holder.startedAt}`;
+function describeHolder(holder: SyncLockHolder | null) {
+	return holder
+		? `holder_pid=${holder.pid} holder_mode=${holder.mode} holder_started_at=${holder.startedAt}`
+		: "holder=unknown";
 }
 
 /**
@@ -53,7 +55,7 @@ export async function runScheduledSync(
 
 	let lock: AcquireSyncLockResult;
 	try {
-		lock = await acquireSyncLock(options.lockPath, {
+		lock = await acquireSyncLock(options.lockPort, {
 			mode,
 			waitMs,
 			pollMs: options.pollMs,
@@ -76,28 +78,20 @@ export async function runScheduledSync(
 
 	const startedAt = Date.now();
 	logger.info(`${prefix} event=started pid=${process.pid}`);
-	let outcome: ScheduledSyncOutcome;
 	try {
 		const result = await options.run();
 		logger.info(
 			`${prefix} event=completed duration_ms=${Date.now() - startedAt}`,
 			result,
 		);
-		outcome = "completed";
+		return "completed";
 	} catch (error) {
 		logger.error(
 			`${prefix} event=failed duration_ms=${Date.now() - startedAt}`,
 			error,
 		);
-		outcome = "failed";
-	}
-
-	try {
-		await lock.release();
-	} catch (error) {
-		// A lock left behind blocks later syncs until it goes stale; report it.
-		logger.error(`${prefix} event=failed reason=lock-release-error`, error);
 		return "failed";
+	} finally {
+		await lock.release();
 	}
-	return outcome;
 }

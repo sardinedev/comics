@@ -1,35 +1,34 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { unlinkSync, writeFileSync } from "node:fs";
-import {
-	mkdir,
-	mkdtemp,
-	readdir,
-	readFile,
-	rm,
-	unlink,
-	utimes,
-	writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { createServer, type Server } from "node:net";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runScheduledSync } from "./scheduled-sync";
 import { acquireSyncLock } from "./sync-lock";
 
-let dir: string;
-let lockPath: string;
+let lockPort: number;
+
+/** Finds a loopback port that is free right now. */
+async function freePort() {
+	const server = createServer();
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const { port } = server.address() as { port: number };
+	server.close();
+	await once(server, "close");
+	return port;
+}
 
 beforeEach(async () => {
-	dir = await mkdtemp(join(tmpdir(), "comics-sync-lock-"));
-	lockPath = join(dir, "sync.lock");
+	lockPort = await freePort();
 });
 
-afterEach(async () => {
-	await rm(dir, { recursive: true, force: true });
-});
+/** True when nothing holds the lock port. */
+async function lockIsFree() {
+	const lock = await acquireSyncLock(lockPort, { mode: "probe" });
+	if (lock.acquired) await lock.release();
+	return lock.acquired;
+}
 
 function createLogger() {
 	const lines: string[] = [];
@@ -81,10 +80,6 @@ function createTrackedBody(concurrency = { active: 0, maxActive: 0 }) {
 	};
 }
 
-async function lockExists() {
-	return (await readdir(dir)).includes("sync.lock");
-}
-
 describe("runScheduledSync", () => {
 	it("skips an overlapping fast sync without running its body", async () => {
 		const first = createTrackedBody();
@@ -93,7 +88,7 @@ describe("runScheduledSync", () => {
 
 		const running = runScheduledSync({
 			mode: "full",
-			lockPath,
+			lockPort,
 			run: first.run,
 			logger,
 		});
@@ -101,7 +96,7 @@ describe("runScheduledSync", () => {
 
 		const second = await runScheduledSync({
 			mode: "fast",
-			lockPath,
+			lockPort,
 			run: secondBody,
 			logger,
 		});
@@ -117,7 +112,7 @@ describe("runScheduledSync", () => {
 
 		first.finish();
 		await expect(running).resolves.toBe("completed");
-		expect(await lockExists()).toBe(false);
+		expect(await lockIsFree()).toBe(true);
 	});
 
 	it("makes a full sync wait for a running fast sync, then run it without overlap", async () => {
@@ -128,14 +123,14 @@ describe("runScheduledSync", () => {
 
 		const fastRun = runScheduledSync({
 			mode: "fast",
-			lockPath,
+			lockPort,
 			run: fast.run,
 			logger,
 		});
 		await fast.started;
 		const fullRun = runScheduledSync({
 			mode: "full",
-			lockPath,
+			lockPort,
 			run: full.run,
 			waitMs: 5000,
 			pollMs: 10,
@@ -164,14 +159,14 @@ describe("runScheduledSync", () => {
 	});
 
 	it("gives up on a held lock once the wait window ends", async () => {
-		const held = await acquireSyncLock(lockPath, { mode: "fast" });
+		const held = await acquireSyncLock(lockPort, { mode: "fast" });
 		if (!held.acquired) throw new Error("expected to hold the lock");
 		const { lines, logger } = createLogger();
 		const body = vi.fn();
 
 		const outcome = await runScheduledSync({
 			mode: "full",
-			lockPath,
+			lockPort,
 			run: body,
 			waitMs: 50,
 			pollMs: 10,
@@ -193,7 +188,7 @@ describe("runScheduledSync", () => {
 
 		const failed = await runScheduledSync({
 			mode: "fast",
-			lockPath,
+			lockPort,
 			run: async () => {
 				throw new Error("Mylar getIndex: HTTP 503");
 			},
@@ -207,44 +202,23 @@ describe("runScheduledSync", () => {
 			),
 		);
 		expect(lines).toContainEqual("error   Mylar getIndex: HTTP 503");
-		expect(await lockExists()).toBe(false);
 
 		const next = await runScheduledSync({
 			mode: "fast",
-			lockPath,
+			lockPort,
 			run: async () => ({}),
 			logger,
 		});
 		expect(next).toBe("completed");
 	});
 
-	it("reports a lock that can't be released as a failure", async () => {
-		const { lines, logger } = createLogger();
-
-		const outcome = await runScheduledSync({
-			mode: "fast",
-			lockPath,
-			run: async () => {
-				// Replace the lock with something unreadable as a file.
-				await unlink(lockPath);
-				await mkdir(lockPath);
-			},
-			logger,
-		});
-
-		expect(outcome).toBe("failed");
-		expect(lines).toContainEqual(
-			"error [sync] mode=fast event=failed reason=lock-release-error",
-		);
-	});
-
-	it("reports a lock that can't be created as a failure without running the body", async () => {
+	it("reports a lock that can't be opened as a failure without running the body", async () => {
 		const { lines, logger } = createLogger();
 		const body = vi.fn();
 
 		const outcome = await runScheduledSync({
 			mode: "fast",
-			lockPath: join(dir, "missing", "sync.lock"),
+			lockPort: 70_000,
 			run: body,
 			logger,
 		});
@@ -255,132 +229,28 @@ describe("runScheduledSync", () => {
 			"error [sync] mode=fast event=failed reason=lock-error",
 		);
 	});
-});
 
-describe("acquireSyncLock", () => {
-	it("reclaims a lock left by a process that no longer exists", async () => {
-		await writeFile(
-			lockPath,
-			JSON.stringify({
-				pid: 999_999,
-				mode: "full",
-				startedAt: "2026-01-01T00:00:00.000Z",
-				token: "dead",
-			}),
-		);
+	it("skips with an unknown holder when something else uses the port", async () => {
+		const other: Server = createServer((socket) => socket.end("hello"));
+		other.listen(lockPort, "127.0.0.1");
+		await once(other, "listening");
+		const { lines, logger } = createLogger();
 
-		const lock = await acquireSyncLock(lockPath, {
-			mode: "fast",
-			isProcessAlive: () => false,
-		});
+		try {
+			const outcome = await runScheduledSync({
+				mode: "fast",
+				lockPort,
+				run: vi.fn(),
+				logger,
+			});
 
-		expect(lock.acquired).toBe(true);
-		const holder = JSON.parse(await readFile(lockPath, "utf8"));
-		expect(holder).toMatchObject({ pid: process.pid, mode: "fast" });
-		if (lock.acquired) await lock.release();
-		expect(await readdir(dir)).toEqual([]);
-	});
-
-	it("reclaims a lock its owner stopped refreshing, even if the PID is in use", async () => {
-		await writeFile(
-			lockPath,
-			JSON.stringify({
-				pid: process.pid,
-				mode: "full",
-				startedAt: "2026-01-01T00:00:00.000Z",
-				token: "abandoned",
-			}),
-		);
-		const old = new Date(Date.now() - 60_000);
-		await utimes(lockPath, old, old);
-
-		const lock = await acquireSyncLock(lockPath, {
-			mode: "fast",
-			staleAfterMs: 30_000,
-		});
-
-		expect(lock.acquired).toBe(true);
-		if (lock.acquired) await lock.release();
-	});
-
-	it("keeps a running sync's lock fresh, including one taken after a long wait", async () => {
-		const timing = { heartbeatMs: 20, staleAfterMs: 250, pollMs: 10 };
-		const first = await acquireSyncLock(lockPath, { mode: "fast", ...timing });
-		if (!first.acquired) throw new Error("expected to hold the lock");
-
-		const waiting = acquireSyncLock(lockPath, {
-			mode: "full",
-			waitMs: 5000,
-			...timing,
-		});
-		// Longer than staleAfterMs: only the heartbeat keeps the first lock live.
-		await delay(600);
-		await first.release();
-		const second = await waiting;
-		expect(second.acquired).toBe(true);
-
-		// The waiter's lock file was written before the wait, but must not look stale.
-		const contender = await acquireSyncLock(lockPath, {
-			mode: "fast",
-			...timing,
-		});
-		expect(contender).toMatchObject({
-			acquired: false,
-			holder: { mode: "full" },
-		});
-		if (second.acquired) await second.release();
-	});
-
-	it("does not delete a fresh lock that replaced the stale one it inspected", async () => {
-		const staleLock = {
-			pid: 999_999,
-			mode: "full",
-			startedAt: "2026-01-01T00:00:00.000Z",
-			token: "dead",
-		};
-		const freshLock = { ...staleLock, pid: process.pid, token: "fresh" };
-		await writeFile(lockPath, JSON.stringify(staleLock));
-
-		const lock = await acquireSyncLock(lockPath, {
-			mode: "fast",
-			// Another launch reclaims the stale lock and takes a fresh one right
-			// after this launch has read the stale one.
-			isProcessAlive: (pid) => {
-				if (pid !== staleLock.pid) return true;
-				unlinkSync(lockPath);
-				writeFileSync(lockPath, JSON.stringify(freshLock));
-				return false;
-			},
-		});
-
-		expect(lock).toMatchObject({ acquired: false, holder: { token: "fresh" } });
-		expect(JSON.parse(await readFile(lockPath, "utf8"))).toEqual(freshLock);
-		expect(await readdir(dir)).toEqual(["sync.lock"]);
-	});
-
-	it("reclaims a corrupt lock file", async () => {
-		await writeFile(lockPath, "not json");
-
-		const lock = await acquireSyncLock(lockPath, { mode: "fast" });
-
-		expect(lock.acquired).toBe(true);
-		if (lock.acquired) await lock.release();
-	});
-
-	it("does not remove a lock it no longer owns", async () => {
-		const lock = await acquireSyncLock(lockPath, { mode: "fast" });
-		if (!lock.acquired) throw new Error("expected to hold the lock");
-		const other = JSON.stringify({
-			pid: process.pid,
-			mode: "full",
-			startedAt: "2026-01-01T00:00:00.000Z",
-			token: "other",
-		});
-		await writeFile(lockPath, other);
-
-		await lock.release();
-
-		expect(await readFile(lockPath, "utf8")).toBe(other);
+			expect(outcome).toBe("skipped");
+			expect(lines).toContainEqual(
+				"warn [sync] mode=fast event=skipped reason=lock-held holder=unknown",
+			);
+		} finally {
+			other.close();
+		}
 	});
 });
 
@@ -391,7 +261,7 @@ describe("separate processes", () => {
 	const children: ChildProcess[] = [];
 
 	afterEach(() => {
-		for (const child of children) child.kill();
+		for (const child of children) child.kill("SIGKILL");
 		children.length = 0;
 	});
 
@@ -401,7 +271,7 @@ describe("separate processes", () => {
 			import { runScheduledSync } from ${JSON.stringify(lockModule)};
 			const outcome = await runScheduledSync({
 				mode: ${JSON.stringify(mode)},
-				lockPath: ${JSON.stringify(lockPath)},
+				lockPort: ${lockPort},
 				run: async () => {
 					${body === "throw" ? 'throw new Error("boom");' : 'await new Promise((resolve) => process.stdin.once("data", resolve));'}
 				},
@@ -411,9 +281,7 @@ describe("separate processes", () => {
 		const child = spawn(
 			process.execPath,
 			["--import", "tsx", "--input-type=module", "-e", script],
-			{
-				stdio: ["pipe", "pipe", "pipe"],
-			},
+			{ stdio: ["pipe", "pipe", "pipe"] },
 		);
 		children.push(child);
 		const output = { stdout: "", stderr: "" };
@@ -423,34 +291,41 @@ describe("separate processes", () => {
 		child.stderr?.on("data", (chunk) => {
 			output.stderr += chunk;
 		});
-		const exit = once(child, "exit").then(([code]) => code as number | null);
-		return { child, output, exit };
-	}
-
-	it("lets only one of two overlapping launches run, and a crashed launch frees the lock", async () => {
-		const holder = launch("full", "hold");
-		await vi.waitFor(
-			() => expect(holder.output.stdout).toContain("event=started"),
-			{
+		// `close` fires after stdout/stderr have drained, unlike `exit`.
+		const closed = once(child, "close").then(([code]) => code as number | null);
+		const started = () =>
+			vi.waitFor(() => expect(output.stdout).toContain("event=started"), {
 				timeout: 10_000,
 				interval: 20,
-			},
-		);
+			});
+		return { child, output, closed, started };
+	}
+
+	it("lets only one of two overlapping launches run, and frees the lock after success, failure or a kill", async () => {
+		const holder = launch("full", "hold");
+		await holder.started();
 
 		const contender = launch("fast", "hold");
-		expect(await contender.exit).toBe(0);
+		expect(await contender.closed).toBe(0);
 		expect(contender.output.stdout).not.toContain("event=started");
 		expect(contender.output.stderr).toMatch(
 			/event=skipped reason=lock-held holder_pid=\d+ holder_mode=full/,
 		);
 
 		holder.child.stdin?.end("done\n");
-		expect(await holder.exit).toBe(0);
+		expect(await holder.closed).toBe(0);
 		expect(holder.output.stdout).toContain("event=completed");
 
 		const failing = launch("fast", "throw");
-		expect(await failing.exit).toBe(1);
+		expect(await failing.closed).toBe(1);
 		expect(failing.output.stderr).toMatch(/event=failed[\s\S]*boom/);
-		expect(await lockExists()).toBe(false);
-	}, 20_000);
+		expect(await lockIsFree()).toBe(true);
+
+		const killed = launch("fast", "hold");
+		await killed.started();
+		expect(await lockIsFree()).toBe(false);
+		killed.child.kill("SIGKILL");
+		await killed.closed;
+		expect(await lockIsFree()).toBe(true);
+	}, 30_000);
 });

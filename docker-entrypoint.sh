@@ -7,11 +7,6 @@ set -e
 printenv | grep -E '^(ELASTIC_|MYLAR_|COMICVINE_|COVERS_DIR)' > /etc/sync.env
 chmod 600 /etc/sync.env
 
-# A sync killed mid-run (e.g. by a container restart) can leave its
-# single-flight lock and helper files behind. No sync is running yet, so clear
-# them. This is the default lock path from src/data/sync/sync-lock.ts.
-rm -f /tmp/comics-sync.lock /tmp/comics-sync.lock.*
-
 # Write crontab
 # Hourly fast sync, except at 03:00 when the full sync already does that work
 # Nightly full sync with ComicVine enrichment at 03:00
