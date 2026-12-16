@@ -32,10 +32,13 @@ function worker({
 	buildId,
 	buckets = new Map(),
 	windows = new Set<string>(),
+	registration = { installing: null, waiting: null },
 }: {
 	buildId?: string;
 	buckets?: Buckets;
 	windows?: Set<string>;
+	/** Other workers as the running one sees them, e.g. a newer build waiting. */
+	registration?: { installing: unknown; waiting: unknown };
 } = {}) {
 	const listeners = new Map<string, Listener>();
 	const key = (request: string | Request) =>
@@ -127,13 +130,11 @@ function worker({
 			},
 			clients: {
 				claim: async () => {},
-				async get(id: string) {
-					return windows.has(id) ? { id } : undefined;
-				},
 				async matchAll() {
 					return [...windows].map((id) => ({ id }));
 				},
 			},
+			registration,
 			skipWaiting() {},
 		},
 		importScripts() {},
@@ -508,10 +509,79 @@ describe("build upgrades", () => {
 		const c = worker({ buildId: "build-c", buckets, windows });
 		await c.dispatch("install");
 
-		await b.dispatch("activate");
-		await b.postMessage({ type: "GET_OFFLINE_STATUS" }).settled();
+		// B activates while C, from a newer deploy, is still waiting.
+		const view = worker({
+			buildId: "build-b",
+			buckets,
+			windows,
+			registration: { installing: null, waiting: {} },
+		});
+		await view.dispatch("activate");
+		await view.postMessage({ type: "GET_OFFLINE_STATUS" }).settled();
 		expect(buckets.has(OLD_ASSETS)).toBe(false);
 		expect(buckets.has(`${OFFLINE_DOCUMENT_CACHE_PREFIX}build-c`)).toBe(true);
 		expect(buckets.has(`${OFFLINE_ASSET_CACHE_PREFIX}build-c`)).toBe(true);
+	});
+
+	test("an abandoned install is reclaimed once no other worker is pending", async () => {
+		const { buckets, windows } = await installedBuildA();
+		const b = buildB(buckets, windows);
+		await b.dispatch("install");
+		// B waited and was superseded by C before it ever activated.
+		const c = worker({ buildId: "build-c", buckets, windows });
+		await c.dispatch("install");
+		await c.dispatch("activate");
+
+		expect(buckets.has(NEW_PAGES)).toBe(false);
+		expect(buckets.has(NEW_ASSETS)).toBe(false);
+		expect(await c.api.isOfflineShellReady()).toBe(true);
+		await expectDownloadsKept(c.cacheStorage);
+	});
+
+	test("a pending rollback keeps the earlier build's chunks available", async () => {
+		const { buckets, windows } = await installedBuildA();
+		const b = buildB(buckets, windows);
+		await b.dispatch("install");
+		await b.dispatch("activate");
+
+		// A rollback to build A fails to install while A's reader is still open.
+		const rollback = worker({ buildId: "build-a", buckets, windows });
+		rollback.routes.set("/cache", unavailable);
+		await expect(rollback.dispatch("install")).rejects.toThrow();
+		const chunk = await b.api.cacheFirstAsset(
+			new Request(`${origin}/_astro/dependency.js`),
+		);
+		expect(chunk.ok).toBe(true);
+		expect(buckets.has(OLD_ASSETS)).toBe(true);
+	});
+
+	test("migrating from the fixed v1 worker only retires the v1 caches", async () => {
+		const buckets: Buckets = new Map();
+		const legacy = worker({ buckets });
+		const v1 = `${OFFLINE_ASSET_CACHE_PREFIX}v1`;
+		await (await legacy.cacheStorage.open(v1)).put("/_astro/old.js", html(""));
+		await (
+			await legacy.cacheStorage.open(`${OFFLINE_DOCUMENT_CACHE_PREFIX}v1`)
+		).put("/cache", html(""));
+		await seedDownloads(legacy.cacheStorage);
+
+		const windows = new Set<string>();
+		const next = buildB(buckets, windows);
+		await next.dispatch("install");
+		const newer = worker({ buildId: "build-c", buckets, windows });
+		await newer.dispatch("install");
+		const view = worker({
+			buildId: "build-b",
+			buckets,
+			windows,
+			registration: { installing: null, waiting: {} },
+		});
+		await view.dispatch("activate");
+
+		expect(buckets.has(v1)).toBe(false);
+		expect(buckets.has(`${OFFLINE_DOCUMENT_CACHE_PREFIX}v1`)).toBe(false);
+		expect(buckets.has(`${OFFLINE_ASSET_CACHE_PREFIX}build-c`)).toBe(true);
+		expect(buckets.has(`${OFFLINE_DOCUMENT_CACHE_PREFIX}build-c`)).toBe(true);
+		await expectDownloadsKept(view.cacheStorage);
 	});
 });

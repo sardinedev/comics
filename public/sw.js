@@ -9,9 +9,16 @@ const PAGE_CACHE_PREFIX = "comics-offline-pages-";
 const ASSET_CACHE_PREFIX = "comics-offline-assets-";
 const PAGE_CACHE = `${PAGE_CACHE_PREFIX}${BUILD_ID}`;
 const ASSET_CACHE = `${ASSET_CACHE_PREFIX}${BUILD_ID}`;
-// Records retired asset generations still needed by pages open at activation.
+// Records which cache generations are active, installing, or retired but still
+// needed by pages that were open at activation.
 const META_CACHE = "comics-offline-meta";
-const RETIRED_ASSETS_KEY = "/__pwa/retired-assets";
+const GENERATIONS_KEY = "/__pwa/generations";
+const CURRENT_GENERATION = { assets: ASSET_CACHE, pages: PAGE_CACHE };
+// The fixed-name caches of workers that predate build ids and kept no record.
+const LEGACY_GENERATION = {
+	assets: `${ASSET_CACHE_PREFIX}v1`,
+	pages: `${PAGE_CACHE_PREFIX}v1`,
+};
 // Downloaded covers and archives (comic-reader-*) are deliberately outside the
 // shell generations: upgrades never touch them, only explicit logout does.
 const COVER_CACHE = "comics-offline-covers-v1";
@@ -32,7 +39,7 @@ const {
 // A new build saves its complete essential shell before it can activate. If
 // that fails the install fails, and the current worker and caches stay put.
 self.addEventListener("install", (event) => {
-	event.waitUntil(unretireCurrentAssets().then(warmOfflineShell));
+	event.waitUntil(installGeneration());
 });
 
 self.addEventListener("activate", (event) => {
@@ -147,8 +154,7 @@ async function cacheFirstAsset(request) {
 }
 
 async function matchRetiredAsset(request) {
-	const { caches: retired } = await readRetiredAssets();
-	for (const name of retired) {
+	for (const name of (await readGenerations()).retired) {
 		const cached = await caches.match(request, { cacheName: name });
 		if (cached) return cached;
 	}
@@ -326,106 +332,145 @@ async function cacheShellAssets(initialUrls) {
 }
 
 /**
+ * Registers this build as installing, then saves its shell. A failed install
+ * removes its own caches unless another generation still uses them (a rollback
+ * shares its cache names with the earlier build it restores).
+ */
+async function installGeneration() {
+	await updateGenerations((record) => ({
+		...record,
+		pending: [...withoutCurrent(record.pending), CURRENT_GENERATION],
+	}));
+	try {
+		await warmOfflineShell();
+	} catch (error) {
+		const record = await updateGenerations((latest) => ({
+			...latest,
+			pending: withoutCurrent(latest.pending),
+		}));
+		await deleteUnusedGeneration(CURRENT_GENERATION, record);
+		throw error;
+	}
+}
+
+/**
  * Takes over from the previous build. Its pages are dropped at once (this
- * build saved its own shell during install), but its assets are kept while any
- * window that was open before activation remains, because those pages may
- * still lazy-load chunks this deploy no longer serves.
- *
- * Only the generation recorded as active is retired, never caches swept by
- * prefix, so a newer build installing meanwhile keeps its caches. The prefix
- * sweep is only the migration path from workers that kept no record.
+ * build saved its own shell during install), but its assets are retired, not
+ * deleted, while any window that was open before activation remains, because
+ * those pages may still lazy-load chunks this deploy no longer serves. Only
+ * recorded generations are touched, so a newer build installing meanwhile
+ * keeps its caches.
  */
 async function activateGeneration() {
-	const [record, openWindows] = await Promise.all([
-		readRetiredAssets(),
-		matchWindows(),
-	]);
-	let oldPages = [];
-	let oldAssets = [];
-	if (record.active) {
-		oldPages = [record.active.pages];
-		oldAssets = [record.active.assets];
-	} else {
-		const names = await caches.keys();
-		oldPages = names.filter((name) => name.startsWith(PAGE_CACHE_PREFIX));
-		oldAssets = names.filter((name) => name.startsWith(ASSET_CACHE_PREFIX));
-	}
-	await Promise.all(
-		oldPages
-			.filter((name) => name !== PAGE_CACHE)
-			.map((name) => caches.delete(name)),
-	);
-	await writeRetiredAssets({
-		active: { assets: ASSET_CACHE, pages: PAGE_CACHE },
-		caches: [...new Set([...record.caches, ...oldAssets])].filter(
-			(name) => name !== ASSET_CACHE,
-		),
-		clients: [
-			...new Set([...record.clients, ...openWindows.map(({ id }) => id)]),
-		],
+	const openWindows = await matchWindows();
+	let previous = LEGACY_GENERATION;
+	const record = await updateGenerations((latest) => {
+		previous = latest.active ?? LEGACY_GENERATION;
+		return {
+			active: CURRENT_GENERATION,
+			pending: withoutCurrent(latest.pending),
+			retired: [...new Set([...latest.retired, previous.assets])].filter(
+				(name) => name !== ASSET_CACHE,
+			),
+			clients: [
+				...new Set([...latest.clients, ...openWindows.map(({ id }) => id)]),
+			],
+		};
 	});
+	if (!namesInUse(record).has(previous.pages)) {
+		await caches.delete(previous.pages);
+	}
 	await self.clients.claim();
 	await reclaimRetiredAssets();
 }
 
 /**
- * A redeployed earlier build reuses its old cache name, which may still be
- * waiting to be reclaimed; keep it out of the retired list before filling it.
+ * Deletes abandoned installs (failed, or a waiting build superseded by a newer
+ * one) once no other worker is installing or waiting, and retired asset
+ * generations once every page that predates them has closed. A retired cache
+ * that an installing rollback reuses stays until that install settles.
  */
-async function unretireCurrentAssets() {
-	const record = await readRetiredAssets();
-	if (!record.caches.includes(ASSET_CACHE)) return;
-	await writeRetiredAssets({
-		...record,
-		caches: record.caches.filter((name) => name !== ASSET_CACHE),
+async function reclaimRetiredAssets() {
+	let record = await readGenerations();
+	const { installing, waiting } = self.registration ?? {};
+	if (!installing && !waiting && record.pending.length > 0) {
+		const abandoned = record.pending;
+		record = await updateGenerations((latest) => ({ ...latest, pending: [] }));
+		for (const generation of abandoned) {
+			await deleteUnusedGeneration(generation, record);
+		}
+	}
+	if (record.retired.length === 0) return;
+	const open = new Set((await matchWindows()).map(({ id }) => id));
+	if (record.clients.some((id) => open.has(id))) return;
+
+	const reclaimed = [];
+	record = await updateGenerations((latest) => {
+		const pendingAssets = new Set(latest.pending.map(({ assets }) => assets));
+		for (const name of latest.retired) {
+			if (!pendingAssets.has(name) && name !== ASSET_CACHE)
+				reclaimed.push(name);
+		}
+		const retired = latest.retired.filter((name) => !reclaimed.includes(name));
+		return {
+			...latest,
+			retired,
+			clients: retired.length ? latest.clients : [],
+		};
 	});
+	await Promise.all(reclaimed.map((name) => caches.delete(name)));
+}
+
+function withoutCurrent(generations) {
+	return generations.filter(({ assets }) => assets !== ASSET_CACHE);
+}
+
+function namesInUse({ active, pending, retired }) {
+	const names = new Set(retired);
+	for (const generation of active ? [active, ...pending] : pending) {
+		names.add(generation.assets);
+		names.add(generation.pages);
+	}
+	return names;
+}
+
+async function deleteUnusedGeneration(generation, record) {
+	const inUse = namesInUse(record);
+	await Promise.all(
+		[generation.assets, generation.pages]
+			.filter((name) => !inUse.has(name))
+			.map((name) => caches.delete(name)),
+	);
 }
 
 function matchWindows() {
 	return self.clients.matchAll({ includeUncontrolled: true, type: "window" });
 }
 
-const NO_RETIRED_ASSETS = { active: null, caches: [], clients: [] };
+const NO_GENERATIONS = { active: null, pending: [], retired: [], clients: [] };
 
-// Read fresh each time: an installing worker and logout also change it.
-async function readRetiredAssets() {
+// Read fresh each time: another worker and logout also change it.
+async function readGenerations() {
 	const meta = await caches.open(META_CACHE);
-	const record = await meta.match(RETIRED_ASSETS_KEY);
-	if (!record) return NO_RETIRED_ASSETS;
+	const record = await meta.match(GENERATIONS_KEY);
+	if (!record) return NO_GENERATIONS;
 	try {
-		return { ...NO_RETIRED_ASSETS, ...(await record.json()) };
+		return { ...NO_GENERATIONS, ...(await record.json()) };
 	} catch {
-		return NO_RETIRED_ASSETS;
+		return NO_GENERATIONS;
 	}
 }
 
-async function writeRetiredAssets(record) {
+async function updateGenerations(update) {
+	const record = update(await readGenerations());
 	const meta = await caches.open(META_CACHE);
 	await meta.put(
-		RETIRED_ASSETS_KEY,
+		GENERATIONS_KEY,
 		new Response(JSON.stringify(record), {
 			headers: { "Content-Type": "application/json" },
 		}),
 	);
-}
-
-/** Deletes retired asset generations once every page that predates them closed. */
-async function reclaimRetiredAssets() {
-	const record = await readRetiredAssets();
-	if (record.caches.length === 0) return;
-	const open = new Set((await matchWindows()).map(({ id }) => id));
-	if (record.clients.some((id) => open.has(id))) return;
-	// Re-read so a concurrent activation or install is not overwritten.
-	const latest = await readRetiredAssets();
-	const reclaimable = latest.caches.filter(
-		(name) => record.caches.includes(name) && name !== ASSET_CACHE,
-	);
-	await Promise.all(reclaimable.map((name) => caches.delete(name)));
-	await writeRetiredAssets({
-		...latest,
-		caches: latest.caches.filter((name) => !reclaimable.includes(name)),
-		clients: latest.caches.length > reclaimable.length ? latest.clients : [],
-	});
+	return record;
 }
 
 function reply(event, message) {

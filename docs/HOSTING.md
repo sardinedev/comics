@@ -106,6 +106,6 @@ After a deploy:
 
 1. **Install.** Browsers fetch the changed worker. The new worker saves the saved-library page, the reader shell and every chunk they need into its own caches. If any of these fail, the install fails and the running build stays in place.
 2. **Waiting.** The new worker waits while the app is open. Nothing reloads mid-read.
-3. **Next launch.** The next time the app is opened, the waiting worker activates and the page reloads once. Pages from the previous build are dropped right away. The previous build's assets stay until every window that was open at activation has closed, so a reader left open in another tab can still load its chunks.
+3. **Next launch.** The next time the app is opened, the waiting worker activates and the page reloads once. Pages from the previous build are dropped right away. The previous build's assets stay until every window that was open at activation has closed, so a reader left open in another tab can still load its chunks. Builds that never activated, because their install failed or a newer build replaced them while they were waiting, are deleted once no other worker is installing or waiting. A rollback reuses its earlier cache names, so the restored build's cache is never reclaimed while it is in use.
 
 Downloaded archives (`comic-reader-*`), downloaded covers (`comics-offline-covers-v1`) and queued reading progress (IndexedDB) are never touched by an update. Only signing out purges them.
