@@ -102,6 +102,9 @@ npm run test:e2e
     answers Comic Vine with an empty result and refuses, and logs, any other non-local `fetch`. It
     only guards `fetch`; clients that open their own sockets, like the Elasticsearch transport,
     stay isolated only because their URLs point at the fakes.
+  - Astro inlines `.env*` values into the server build, and those take precedence over the
+    runtime overrides. The suite therefore refuses to start if `dist/` contains any upstream
+    setting from a local `.env` file. Build from a checkout without them, as CI does.
   - The suite fails if a fake receives a request it doesn't handle, or if anything was blocked.
 - **Cleanup**: each journey closes its own browser context. The suite stops the browsers, the app
   server and the fakes in `afterAll`.

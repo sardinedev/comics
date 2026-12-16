@@ -5,7 +5,7 @@
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Upstreams } from "./upstreams";
 
@@ -16,6 +16,43 @@ const isolation = fileURLToPath(
 );
 const DID = "did:plc:e2e-journeys";
 const SESSION_SECRET = "e2e-journeys-session-secret";
+
+const UPSTREAM_KEYS = [
+	"ELASTIC_URL",
+	"ELASTIC_API_KEY",
+	"MYLAR_URL",
+	"MYLAR_API_KEY",
+	"COMICVINE_API_KEY",
+];
+
+/**
+ * Astro inlines `.env*` values into the server build, and `env()` prefers them
+ * over the runtime overrides below. Refuse a build that embeds any local
+ * upstream setting so the journeys can never reach a real service.
+ */
+function assertBuildHasNoUpstreamSettings() {
+	const localValues = readdirSync(repoRoot)
+		.filter((name) => name.startsWith(".env"))
+		.flatMap((name) => readFileSync(`${repoRoot}${name}`, "utf8").split("\n"))
+		.map((line) => line.match(/^\s*(?:export\s+)?([A-Z_]+)\s*=\s*(.*)$/))
+		.filter((match) => match && UPSTREAM_KEYS.includes(match[1]))
+		.map((match) => (match?.[2] ?? "").trim().replace(/^(["'])(.*)\1$/, "$2"))
+		.filter((value) => value.length > 0);
+	if (localValues.length === 0) return;
+	const serverDir = `${repoRoot}dist/server/`;
+	const embedded = readdirSync(serverDir, { recursive: true })
+		.map(String)
+		.filter((file) => file.endsWith(".mjs"))
+		.some((file) => {
+			const source = readFileSync(`${serverDir}${file}`, "utf8");
+			return localValues.some((value) => source.includes(value));
+		});
+	if (embedded) {
+		throw new Error(
+			"dist/ embeds upstream settings from a local .env file. Rebuild without them, e.g. `npm run build` from a clean checkout or with the .env files moved aside.",
+		);
+	}
+}
 
 export type App = {
 	baseUrl: string;
@@ -31,6 +68,7 @@ export async function startApp(upstreams: Upstreams): Promise<App> {
 			"dist/ is missing: run `npm run build` before the journeys",
 		);
 	}
+	assertBuildHasNoUpstreamSettings();
 	let output = "";
 	const child: ChildProcess = spawn(
 		process.execPath,
