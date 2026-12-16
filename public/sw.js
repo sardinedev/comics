@@ -2,11 +2,26 @@
 
 importScripts("/sw-policy.js");
 
-const VERSION = "v1";
-const PAGE_CACHE = `comics-offline-pages-${VERSION}`;
-const ASSET_CACHE = `comics-offline-assets-${VERSION}`;
+// Rewritten per deploy by the build (src/lib/pwa/serviceWorkerBuildId.ts), so
+// every build gets its own page/asset cache generation.
+const BUILD_ID = "development";
+const PAGE_CACHE_PREFIX = "comics-offline-pages-";
+const ASSET_CACHE_PREFIX = "comics-offline-assets-";
+const PAGE_CACHE = `${PAGE_CACHE_PREFIX}${BUILD_ID}`;
+const ASSET_CACHE = `${ASSET_CACHE_PREFIX}${BUILD_ID}`;
+// Records which cache generations are active, installing, or retired but still
+// needed by pages that were open at activation.
+const META_CACHE = "comics-offline-meta";
+const GENERATIONS_KEY = "/__pwa/generations";
+const CURRENT_GENERATION = { assets: ASSET_CACHE, pages: PAGE_CACHE };
+// The fixed-name caches of workers that predate build ids and kept no record.
+const LEGACY_GENERATION = {
+	assets: `${ASSET_CACHE_PREFIX}v1`,
+	pages: `${PAGE_CACHE_PREFIX}v1`,
+};
+// Downloaded covers and archives (comic-reader-*) are deliberately outside the
+// shell generations: upgrades never touch them, only explicit logout does.
 const COVER_CACHE = "comics-offline-covers-v1";
-const PWA_CACHE_PREFIXES = ["comics-offline-pages-", "comics-offline-assets-"];
 
 const {
 	ESSENTIAL_PAGES,
@@ -21,16 +36,14 @@ const {
 	isStaticAssetRequest,
 } = ComicsPwaPolicy;
 
+// A new build saves its complete essential shell before it can activate. If
+// that fails the install fails, and the current worker and caches stay put.
 self.addEventListener("install", (event) => {
-	event.waitUntil(
-		caches.open(ASSET_CACHE).then((cache) => cache.addAll(STATIC_ASSETS)),
-	);
+	event.waitUntil(installGeneration());
 });
 
 self.addEventListener("activate", (event) => {
-	event.waitUntil(
-		Promise.all([deleteObsoletePwaCaches(), self.clients.claim()]),
-	);
+	event.waitUntil(activateGeneration());
 });
 
 self.addEventListener("fetch", (event) => {
@@ -61,6 +74,10 @@ self.addEventListener("message", (event) => {
 		return;
 	}
 
+	// Every page load sends one of these, so it is also when retired assets
+	// are reclaimed once the pages that needed them are gone.
+	event.waitUntil(reclaimRetiredAssets());
+
 	if (message.type === "WARM_OFFLINE") {
 		// Reply as soon as the essential shell settles; optional browsing pages
 		// follow in the background so a slow upstream cannot delay readiness.
@@ -68,13 +85,13 @@ self.addEventListener("message", (event) => {
 		event.waitUntil(
 			warmOfflineShell().then(
 				() => {
-					reply(event, { type: "WARM_RESULT", ok: true, version: VERSION });
+					reply(event, { type: "WARM_RESULT", ok: true, version: BUILD_ID });
 					return warmOptionalPages();
 				},
 				async (error) => {
 					console.warn("[pwa] Offline warm-up failed", error);
 					const ok = await isOfflineShellReady().catch(() => false);
-					reply(event, { type: "WARM_RESULT", ok, version: VERSION });
+					reply(event, { type: "WARM_RESULT", ok, version: BUILD_ID });
 				},
 			),
 		);
@@ -84,7 +101,7 @@ self.addEventListener("message", (event) => {
 	if (message.type === "GET_OFFLINE_STATUS") {
 		event.waitUntil(
 			isOfflineShellReady().then((ready) =>
-				reply(event, { type: "OFFLINE_STATUS", ready, version: VERSION }),
+				reply(event, { type: "OFFLINE_STATUS", ready, version: BUILD_ID }),
 			),
 		);
 		return;
@@ -120,12 +137,27 @@ async function cacheFirstAsset(request) {
 	const cached = await caches.match(request, { cacheName: ASSET_CACHE });
 	if (cached) return cached;
 
-	const response = await fetch(request);
-	if (isCacheableAssetResponse(response)) {
-		const cache = await caches.open(ASSET_CACHE);
-		await cache.put(request, response.clone());
+	try {
+		const response = await fetch(request);
+		if (isCacheableAssetResponse(response)) {
+			const cache = await caches.open(ASSET_CACHE);
+			await cache.put(request, response.clone());
+			return response;
+		}
+		// A page from an earlier build asks for a chunk this deploy dropped.
+		return (await matchRetiredAsset(request)) ?? response;
+	} catch (error) {
+		const retired = await matchRetiredAsset(request);
+		if (retired) return retired;
+		throw error;
 	}
-	return response;
+}
+
+async function matchRetiredAsset(request) {
+	for (const name of (await readGenerations()).retired) {
+		const cached = await caches.match(request, { cacheName: name });
+		if (cached) return cached;
+	}
 }
 
 async function matchDownloadedCover(request) {
@@ -299,18 +331,167 @@ async function cacheShellAssets(initialUrls) {
 	}
 }
 
-async function deleteObsoletePwaCaches() {
-	const names = await caches.keys();
+/**
+ * Registers this build as installing, then saves its shell. A failed install
+ * removes its own caches unless another generation still uses them (a rollback
+ * shares its cache names with the earlier build it restores).
+ */
+async function installGeneration() {
+	await updateGenerations((record) => ({
+		...record,
+		pending: [...withoutCurrent(record.pending), CURRENT_GENERATION],
+	}));
+	try {
+		await warmOfflineShell();
+	} catch (error) {
+		const record = await updateGenerations((latest) => ({
+			...latest,
+			pending: withoutCurrent(latest.pending),
+		}));
+		await deleteUnusedGeneration(CURRENT_GENERATION, record);
+		throw error;
+	}
+}
+
+/**
+ * Takes over from the previous build. Its pages are dropped at once (this
+ * build saved its own shell during install), but its assets are retired, not
+ * deleted, while any window that was open before activation remains, because
+ * those pages may still lazy-load chunks this deploy no longer serves. Only
+ * recorded generations are touched, so a newer build installing meanwhile
+ * keeps its caches.
+ */
+async function activateGeneration() {
+	const openWindows = await matchWindows();
+	let previous = LEGACY_GENERATION;
+	const record = await updateGenerations((latest) => {
+		previous = latest.active ?? LEGACY_GENERATION;
+		return {
+			active: CURRENT_GENERATION,
+			pending: withoutCurrent(latest.pending),
+			retired: [...new Set([...latest.retired, previous.assets])].filter(
+				(name) => name !== ASSET_CACHE,
+			),
+			clients: [
+				...new Set([...latest.clients, ...openWindows.map(({ id }) => id)]),
+			],
+		};
+	});
+	if (!namesInUse(record).has(previous.pages)) {
+		await caches.delete(previous.pages);
+	}
+	await self.clients.claim();
+	await reclaimRetiredAssets();
+}
+
+/**
+ * Deletes abandoned installs (failed, or a waiting build superseded by a newer
+ * one) once no other worker is installing or waiting, and retired asset
+ * generations once every page that predates them has closed. A retired cache
+ * that an installing rollback reuses stays until that install settles.
+ */
+async function reclaimRetiredAssets() {
+	let record = await readGenerations();
+	// Only the active worker receives page messages. A logout purge deletes the
+	// record, so re-adopt it or the next upgrade could not retire this build.
+	if (!record.active) {
+		record = await updateGenerations((latest) => ({
+			...latest,
+			active: latest.active ?? CURRENT_GENERATION,
+		}));
+	}
+	const abandoned = withoutCurrent(record.pending);
+	if (abandoned.length > 0 && !hasOtherWorker()) {
+		const isAbandoned = ({ assets }) =>
+			abandoned.some((generation) => generation.assets === assets);
+		// Remove only what was seen as abandoned: a build that registered since
+		// is a live install, and its caches must survive.
+		record = await updateGenerations((latest) => ({
+			...latest,
+			pending: latest.pending.filter((generation) => !isAbandoned(generation)),
+		}));
+		if (!hasOtherWorker()) {
+			for (const generation of abandoned) {
+				await deleteUnusedGeneration(generation, record);
+			}
+		}
+	}
+	if (record.retired.length === 0) return;
+	const open = new Set((await matchWindows()).map(({ id }) => id));
+	if (record.clients.some((id) => open.has(id))) return;
+
+	const reclaimed = [];
+	record = await updateGenerations((latest) => {
+		const pendingAssets = new Set(latest.pending.map(({ assets }) => assets));
+		for (const name of latest.retired) {
+			if (!pendingAssets.has(name) && name !== ASSET_CACHE)
+				reclaimed.push(name);
+		}
+		const retired = latest.retired.filter((name) => !reclaimed.includes(name));
+		return {
+			...latest,
+			retired,
+			clients: retired.length ? latest.clients : [],
+		};
+	});
+	await Promise.all(reclaimed.map((name) => caches.delete(name)));
+}
+
+function hasOtherWorker() {
+	const { installing, waiting } = self.registration ?? {};
+	return Boolean(installing || waiting);
+}
+
+function withoutCurrent(generations) {
+	return generations.filter(({ assets }) => assets !== ASSET_CACHE);
+}
+
+function namesInUse({ active, pending, retired }) {
+	const names = new Set(retired);
+	for (const generation of active ? [active, ...pending] : pending) {
+		names.add(generation.assets);
+		names.add(generation.pages);
+	}
+	return names;
+}
+
+async function deleteUnusedGeneration(generation, record) {
+	const inUse = namesInUse(record);
 	await Promise.all(
-		names
-			.filter(
-				(name) =>
-					PWA_CACHE_PREFIXES.some((prefix) => name.startsWith(prefix)) &&
-					name !== PAGE_CACHE &&
-					name !== ASSET_CACHE,
-			)
+		[generation.assets, generation.pages]
+			.filter((name) => !inUse.has(name))
 			.map((name) => caches.delete(name)),
 	);
+}
+
+function matchWindows() {
+	return self.clients.matchAll({ includeUncontrolled: true, type: "window" });
+}
+
+const NO_GENERATIONS = { active: null, pending: [], retired: [], clients: [] };
+
+// Read fresh each time: another worker and logout also change it.
+async function readGenerations() {
+	const meta = await caches.open(META_CACHE);
+	const record = await meta.match(GENERATIONS_KEY);
+	if (!record) return NO_GENERATIONS;
+	try {
+		return { ...NO_GENERATIONS, ...(await record.json()) };
+	} catch {
+		return NO_GENERATIONS;
+	}
+}
+
+async function updateGenerations(update) {
+	const record = update(await readGenerations());
+	const meta = await caches.open(META_CACHE);
+	await meta.put(
+		GENERATIONS_KEY,
+		new Response(JSON.stringify(record), {
+			headers: { "Content-Type": "application/json" },
+		}),
+	);
+	return record;
 }
 
 function reply(event, message) {
