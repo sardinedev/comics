@@ -9,7 +9,8 @@ const COVER_CACHE = "comics-offline-covers-v1";
 const PWA_CACHE_PREFIXES = ["comics-offline-pages-", "comics-offline-assets-"];
 
 const {
-	SHELL_PAGES,
+	ESSENTIAL_PAGES,
+	OPTIONAL_PAGES,
 	STATIC_ASSETS,
 	extractStaticAssetUrls,
 	getDocumentFallbackPath,
@@ -61,15 +62,21 @@ self.addEventListener("message", (event) => {
 	}
 
 	if (message.type === "WARM_OFFLINE") {
+		// Reply as soon as the essential shell settles; optional browsing pages
+		// follow in the background so a slow upstream cannot delay readiness.
+		// A failed attempt still reports ok when an earlier complete copy remains.
 		event.waitUntil(
-			warmOfflineShell()
-				.then(() =>
-					reply(event, { type: "WARM_RESULT", ok: true, version: VERSION }),
-				)
-				.catch((error) => {
+			warmOfflineShell().then(
+				() => {
+					reply(event, { type: "WARM_RESULT", ok: true, version: VERSION });
+					return warmOptionalPages();
+				},
+				async (error) => {
 					console.warn("[pwa] Offline warm-up failed", error);
-					reply(event, { type: "WARM_RESULT", ok: false, version: VERSION });
-				}),
+					const ok = await isOfflineShellReady().catch(() => false);
+					reply(event, { type: "WARM_RESULT", ok, version: VERSION });
+				},
+			),
 		);
 		return;
 	}
@@ -146,38 +153,62 @@ async function networkFirstCover(request) {
 	}
 }
 
-async function warmOfflineShell() {
-	const pageCache = await caches.open(PAGE_CACHE);
+async function fetchShellDocument(path) {
+	const url = new URL(path, self.location.origin);
+	const request = new Request(url.href, {
+		credentials: "include",
+		headers: { Accept: "text/html" },
+	});
+	const response = await fetch(request);
+	if (!isCacheableDocumentResponse(url, response)) {
+		throw new Error(`Could not cache ${url.pathname}: ${response.status}`);
+	}
+	const assetUrls = extractStaticAssetUrls(await response.clone().text(), url);
+	return { assetUrls, response, url };
+}
+
+/**
+ * Saves `paths` for offline use. Documents are stored only after every asset
+ * they need, so a failure leaves any earlier complete copy in place instead of
+ * a page with missing island chunks.
+ */
+async function warmPages(paths, extraAssetPaths = []) {
+	const pages = await Promise.all(paths.map(fetchShellDocument));
 	const assetUrls = new Set(
-		STATIC_ASSETS.map((path) => new URL(path, self.location.origin).href),
+		extraAssetPaths.map((path) => new URL(path, self.location.origin).href),
 	);
-
-	for (const path of SHELL_PAGES) {
-		const url = new URL(path, self.location.origin);
-		const request = new Request(url.href, {
-			credentials: "include",
-			headers: { Accept: "text/html" },
-		});
-		const response = await fetch(request);
-		if (!isCacheableDocumentResponse(url, response)) {
-			throw new Error(`Could not cache ${url.pathname}: ${response.status}`);
-		}
-
-		const html = await response.clone().text();
-		for (const assetUrl of extractStaticAssetUrls(html, url)) {
-			assetUrls.add(assetUrl);
-		}
-		await cacheDocument(pageCache, url, response);
+	for (const page of pages) {
+		for (const assetUrl of page.assetUrls) assetUrls.add(assetUrl);
 	}
 
 	await cacheShellAssets(assetUrls);
+	const pageCache = await caches.open(PAGE_CACHE);
+	for (const { response, url } of pages) {
+		await cacheDocument(pageCache, url, response);
+	}
+}
+
+/** Saves everything needed to read downloads offline. */
+function warmOfflineShell() {
+	return warmPages(ESSENTIAL_PAGES, STATIC_ASSETS);
+}
+
+/** Best-effort, page by page: a failure is logged and never affects readiness. */
+function warmOptionalPages() {
+	return Promise.all(
+		OPTIONAL_PAGES.map((path) =>
+			warmPages([path]).catch((error) =>
+				console.warn(`[pwa] Could not save ${path} for offline use`, error),
+			),
+		),
+	);
 }
 
 async function isOfflineShellReady() {
 	const pageCache = await caches.open(PAGE_CACHE);
 	const assetCache = await caches.open(ASSET_CACHE);
 	const pageMatches = await Promise.all(
-		SHELL_PAGES.map((path) =>
+		ESSENTIAL_PAGES.map((path) =>
 			pageCache.match(new URL(path, self.location.origin).href),
 		),
 	);
@@ -192,7 +223,7 @@ async function isOfflineShellReady() {
 		queue.push(
 			...extractStaticAssetUrls(
 				await pageMatches[i].text(),
-				new URL(SHELL_PAGES[i], self.location.origin),
+				new URL(ESSENTIAL_PAGES[i], self.location.origin),
 			),
 		);
 	}

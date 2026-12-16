@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 
 interface CachePolicy {
 	READER_SHELL_PATH: string;
-	SHELL_PAGES: string[];
+	ESSENTIAL_PAGES: string[];
+	OPTIONAL_PAGES: string[];
 	extractStaticAssetUrls(html: string, baseUrl: URL): string[];
 	getDocumentFallbackPath(pathname: string): string;
 	isComicReaderPath(pathname: string): boolean;
@@ -24,9 +25,17 @@ const policy = context.ComicsPwaPolicy;
 if (!policy) throw new Error("Service-worker cache policy did not initialise");
 
 describe("service-worker document policy", () => {
-	it("includes the generic reader shell in offline readiness", () => {
+	it("bases offline readiness on the saved library and reader shell only", () => {
 		expect(policy.READER_SHELL_PATH).toBe("/offline/reader");
-		expect(policy.SHELL_PAGES).toContain("/offline/reader");
+		expect([...policy.ESSENTIAL_PAGES]).toEqual(["/cache", "/offline/reader"]);
+	});
+
+	it("treats upstream-backed browsing pages as optional", () => {
+		expect([...policy.OPTIONAL_PAGES]).toEqual(
+			expect.arrayContaining(["/", "/new", "/series", "/search"]),
+		);
+		for (const path of policy.OPTIONAL_PAGES)
+			expect(policy.ESSENTIAL_PAGES).not.toContain(path);
 	});
 
 	it.each([
@@ -44,6 +53,14 @@ describe("service-worker document policy", () => {
 		);
 		expect(policy.getDocumentFallbackPath("/series/123")).toBe("/series/123");
 	});
+
+	it.each([...policy.OPTIONAL_PAGES])(
+		"opens the saved library when optional page %s was never saved",
+		(pathname) => {
+			expect(policy.getDocumentFallbackPath(pathname)).toBe("/cache");
+			expect(policy.getDocumentFallbackPath(`${pathname}/`)).toBe("/cache");
+		},
+	);
 
 	it.each(["/", "/new", "/series/123/name", "/search?q=batman"])(
 		"allows app document %s",

@@ -1,7 +1,12 @@
 (function defineComicsPwaPolicy(root) {
-	const ROOT_PAGES = ["/", "/new", "/series", "/search", "/cache"];
+	const SAVED_LIBRARY_PATH = "/cache";
 	const READER_SHELL_PATH = "/offline/reader";
-	const SHELL_PAGES = [...ROOT_PAGES, READER_SHELL_PATH];
+	// Reading downloads offline needs only these, so readiness depends on them
+	// alone. Neither page renders upstream data on the server.
+	const ESSENTIAL_PAGES = [SAVED_LIBRARY_PATH, READER_SHELL_PATH];
+	// Browsing pages backed by Elasticsearch or Comic Vine. They are saved on a
+	// best-effort basis and an upstream outage never blocks readiness.
+	const OPTIONAL_PAGES = ["/", "/new", "/series", "/search"];
 	const STATIC_ASSETS = [
 		"/manifest.webmanifest",
 		"/favicon.svg",
@@ -42,8 +47,17 @@
 		return /^\/comic\/[^/]+\/read\/?$/.test(pathname);
 	}
 
+	/**
+	 * The cached page to serve offline when `pathname` itself is not cached.
+	 * Readers open the generic reader shell; an optional browsing page that was
+	 * never saved opens the saved library, so launching the app offline still
+	 * reaches downloads.
+	 */
 	function getDocumentFallbackPath(pathname) {
-		return isComicReaderPath(pathname) ? READER_SHELL_PATH : pathname;
+		if (isComicReaderPath(pathname)) return READER_SHELL_PATH;
+		const page = pathname.replace(/(.)\/+$/, "$1");
+		if (OPTIONAL_PAGES.includes(page)) return SAVED_LIBRARY_PATH;
+		return pathname;
 	}
 
 	function isCacheableDocumentResponse(url, response) {
@@ -107,9 +121,9 @@
 	}
 
 	root.ComicsPwaPolicy = Object.freeze({
+		ESSENTIAL_PAGES,
+		OPTIONAL_PAGES,
 		READER_SHELL_PATH,
-		ROOT_PAGES,
-		SHELL_PAGES,
 		STATIC_ASSETS,
 		extractStaticAssetUrls,
 		getDocumentFallbackPath,

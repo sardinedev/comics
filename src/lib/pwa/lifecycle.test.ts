@@ -4,25 +4,31 @@ import { derivePwaUiStatus, shouldActivateWaitingWorker } from "./lifecycle";
 describe("derivePwaUiStatus", () => {
 	it("always makes a lost connection obvious", () => {
 		expect(
-			derivePwaUiStatus({ online: false, ready: false, supported: false }),
+			derivePwaUiStatus({ online: false, shell: "failed", supported: false }),
 		).toBe("offline");
 	});
 
 	it("does not claim readiness before the warm-up succeeds", () => {
 		expect(
-			derivePwaUiStatus({ online: true, ready: false, supported: true }),
+			derivePwaUiStatus({ online: true, shell: "preparing", supported: true }),
 		).toBe("preparing");
+	});
+
+	it("reports a failed preparation instead of preparing forever", () => {
+		expect(
+			derivePwaUiStatus({ online: true, shell: "failed", supported: true }),
+		).toBe("failed");
 	});
 
 	it("reports a verified ready shell", () => {
 		expect(
-			derivePwaUiStatus({ online: true, ready: true, supported: true }),
+			derivePwaUiStatus({ online: true, shell: "ready", supported: true }),
 		).toBe("ready");
 	});
 
 	it("reports unsupported browsers without pretending to prepare", () => {
 		expect(
-			derivePwaUiStatus({ online: true, ready: false, supported: false }),
+			derivePwaUiStatus({ online: true, shell: "failed", supported: false }),
 		).toBe("unavailable");
 	});
 });
