@@ -178,8 +178,8 @@ export type ComicvineSingleIssueResponse = {
 	name: string;
 	/** List of objects that appear in the issue. */
 	object_credits: Record<string, unknown>[];
-	/** List of people that appear in the issue. */
-	person_credits: Record<string, unknown>[];
+	/** People who worked on the issue; `role` is comma-separated, e.g. "writer, cover". */
+	person_credits: { id: number; name: string; role: string }[];
 	/** URL pointing to the issue on Comic Vine. */
 	site_detail_url: string;
 	/** Date the issue was released. */

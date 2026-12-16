@@ -24,7 +24,9 @@ try {
 	});
 }
 
-if (!issue) return Astro.redirect("/series");
+// A library miss may still be a real Comic Vine issue (e.g. from a series not
+// in the library), so show its read-only detail at this URL instead.
+if (!issue) return Astro.rewrite(`/comic/${encodeURIComponent(id)}/comicvine`);
 
 const pct =
 	issue.current_page && issue.issue_page_count
