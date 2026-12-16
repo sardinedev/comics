@@ -3,6 +3,7 @@ import type { OfflineComicRecord } from "@lib/offline/types";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-preact";
+import "../../styles/global.css";
 
 vi.mock("@lib/offline/search", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@lib/offline/search")>();
@@ -504,6 +505,42 @@ describe("SearchBar", () => {
 			await third.hover();
 			await expect.element(third).toHaveClass("bg-slate-800");
 		});
+
+		test.each([
+			["mobile", 390, 844],
+			["desktop", 1280, 800],
+		] as const)(
+			"keeps the keyboard selection visible below the field on %s",
+			async (_, width, height) => {
+				await page.viewport(width, height);
+				try {
+					const { searchbox } = await searchOffline(37);
+					await searchbox.click();
+					for (let step = 0; step < 26; step++) {
+						await userEvent.keyboard("{ArrowDown}");
+					}
+
+					const dialog = document.querySelector("dialog") as HTMLDialogElement;
+					const field = (
+						searchbox.element() as HTMLElement
+					).getBoundingClientRect();
+					const active = page.getByRole("link", { name: /^Saga #26\b/ });
+					await expect.element(active).toHaveClass("bg-slate-800");
+					const row = (active.element() as HTMLElement).getBoundingClientRect();
+					expect(dialog.scrollTop).toBeGreaterThan(0);
+					// The sticky field stays on screen and the row sits fully below it.
+					expect(field.top).toBeGreaterThanOrEqual(0);
+					expect(row.top).toBeGreaterThanOrEqual(field.bottom - 1);
+					expect(row.bottom).toBeLessThanOrEqual(dialog.clientHeight + 1);
+
+					const scrolled = dialog.scrollTop;
+					await page.getByRole("link", { name: /^Saga #24\b/ }).hover();
+					expect(dialog.scrollTop).toBe(scrolled);
+				} finally {
+					await page.viewport(414, 896);
+				}
+			},
+		);
 
 		test("starts a new query back at the five-match preview", async () => {
 			const { searchbox } = await searchOffline(30);

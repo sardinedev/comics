@@ -5,7 +5,13 @@ import {
 	searchDownloadedComics,
 } from "@lib/offline/search";
 import type { OfflineComicRecord } from "@lib/offline/types";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import {
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "preact/hooks";
 
 type LibraryResult = {
 	series_id: string;
@@ -375,7 +381,8 @@ export function SearchBar({
 	}
 
 	// Keep the keyboard-selected result visible as the list grows past the fold.
-	useEffect(() => {
+	// A layout effect scrolls before paint, so the selection never flashes offscreen.
+	useLayoutEffect(() => {
 		if (!scrollToActive.current || activeIndex < 0) return;
 		scrollToActive.current = false;
 		dialogRef.current
