@@ -1,4 +1,6 @@
 import { syncMylarToElastic } from "./mylar-to-elastic";
+import { runScheduledSync } from "./scheduled-sync";
+import { DEFAULT_SYNC_LOCK_PORT } from "./sync-lock";
 
 const enrichFromComicVine =
 	(process.env.SYNC_ENRICH_COMICVINE ?? "false") === "true";
@@ -7,11 +9,16 @@ const seriesLimit = process.env.SYNC_SERIES_LIMIT
 	? Number(process.env.SYNC_SERIES_LIMIT)
 	: undefined;
 
-const stats = await syncMylarToElastic({
-	enrichFromComicVine,
-	cacheCovers,
-	seriesLimit,
-	refresh: "wait_for",
+const outcome = await runScheduledSync({
+	mode: enrichFromComicVine ? "full" : "fast",
+	lockPort: Number(process.env.SYNC_LOCK_PORT) || DEFAULT_SYNC_LOCK_PORT,
+	run: () =>
+		syncMylarToElastic({
+			enrichFromComicVine,
+			cacheCovers,
+			seriesLimit,
+			refresh: "wait_for",
+		}),
 });
 
-console.info("Sync complete", stats);
+if (outcome === "failed") process.exitCode = 1;

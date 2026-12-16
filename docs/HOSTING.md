@@ -60,6 +60,40 @@ Typical lifecycle:
 - On updates: rebuild/pull the new image and restart the container.
 - For debugging: check container logs and verify connectivity to Mylar/Elasticsearch from inside the container.
 
+## Scheduled sync
+
+`docker-entrypoint.sh` starts `crond` inside the container with two jobs that run `dist/sync/sync-mylar-to-elastic.mjs`:
+
+| Job  | Schedule                                 | What it does                            |
+| ---- | ---------------------------------------- | --------------------------------------- |
+| fast | hourly except 03:00 (`0 0-2,4-23 * * *`) | Mylar → Elasticsearch, covers cached    |
+| full | 03:00 (`0 3 * * *`)                      | Same as fast, plus ComicVine enrichment |
+
+### Single-flight policy
+
+Only one sync runs at a time. Before doing any work, each launch takes a lock by listening on loopback port `47321` inside the container (`SYNC_LOCK_PORT` overrides it). Only one process can listen on a port at once:
+
+- **fast** skips straight away if another sync holds the lock. The next hourly run syncs the library again.
+- **full** waits up to 30 minutes for the running sync to finish (for example a 02:00 fast sync that overran), so the nightly enrichment isn't lost. If the lock is still held after that, it skips.
+- There is no fast sync at 03:00: the full sync does the same work, and the two would otherwise collide every night.
+- The lock is released when the sync finishes, whether it succeeded or failed.
+- If a sync process is killed or crashes, the kernel closes its port, so there is no stale lock to clean up. A sync that hangs keeps the lock until it exits; the skipped/waiting lines name its PID and start time.
+- Manual runs inside the container (`docker exec … node dist/sync/sync-mylar-to-elastic.mjs`) share the same lock.
+
+### Logs
+
+Sync output goes to the container's stdout/stderr, so `docker logs <container>` shows it. Each launch logs one line per event:
+
+```text
+[sync] mode=full event=waiting wait_ms=1800000 holder_pid=812 holder_mode=fast holder_started_at=…
+[sync] mode=fast event=skipped reason=lock-held holder_pid=812 holder_mode=full holder_started_at=…   (stderr)
+[sync] mode=fast event=started pid=812
+[sync] mode=fast event=completed duration_ms=41250 stats={"seriesSeen":…,"issuesUpserted":…}
+[sync] mode=fast event=failed duration_ms=1200 MylarRequestError: …   (stderr, exit code 1)
+```
+
+`event=failed reason=lock-error` means the lock port couldn't be opened for a reason other than another sync holding it. `holder=unknown` in a skipped line means something other than a sync is using the port. To find sync activity, filter on the prefix: `docker logs <container> 2>&1 | grep '\[sync\]'`.
+
 ## CDN
 
 The webapp uses Cloudflare as a CDN to cache static assets.
