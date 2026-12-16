@@ -1,0 +1,209 @@
+---
+/**
+ * Read-only detail for an issue that is not in the library, using Comic Vine.
+ * `/comic/:id` rewrites here on a genuine library miss; there are no read or
+ * download actions because nothing has been downloaded.
+ */
+import Breadcrumbs from "@components/Breadcrumbs.astro";
+import ComicvineUnavailable from "@components/ComicvineUnavailable.astro";
+import EmptyState from "@components/EmptyState.astro";
+import EyebrowLabel from "@components/EyebrowLabel.astro";
+import PageHeading from "@components/PageHeading.astro";
+import SubHeading from "@components/SubHeading.astro";
+import { loadIssueDetail } from "@data/issueDetail";
+import Layout from "@layouts/Layout.astro";
+import { htmlToParagraphs } from "@util/plainText";
+
+import styles from "./index.module.css";
+
+const { id } = Astro.params;
+
+if (!id) return Astro.redirect("/series");
+
+let detail: Awaited<ReturnType<typeof loadIssueDetail>>;
+try {
+	detail = await loadIssueDetail(id);
+} catch (error) {
+	console.error("Failed to load issue details:", error);
+	return new Response("Issue details are temporarily unavailable", {
+		status: 503,
+	});
+}
+
+// It reached the library after all: the full page has the real actions.
+if (detail.kind === "library") {
+	return Astro.redirect(`/comic/${encodeURIComponent(id)}`);
+}
+if (detail.kind === "missing") Astro.response.status = 404;
+if (detail.kind === "unavailable") Astro.response.status = 503;
+
+const issue = detail.kind === "external" ? detail.issue : null;
+const seriesUrl = issue?.volume ? `/series/${issue.volume.id}` : null;
+const cover = issue?.image?.medium_url ?? issue?.image?.small_url;
+const synopsis = htmlToParagraphs(issue?.description || issue?.deck);
+
+// Comic Vine lists each person once with comma-separated roles.
+const creators = new Map<string, string[]>();
+for (const credit of issue?.person_credits ?? []) {
+	if (!credit.name) continue;
+	for (const role of (credit.role ?? "").split(",")) {
+		const label = role.trim();
+		if (!label) continue;
+		creators.set(label, [...(creators.get(label) ?? []), credit.name]);
+	}
+}
+
+const meta = [
+	{ label: "Released", value: issue?.store_date },
+	{ label: "Cover date", value: issue?.cover_date },
+].filter((entry) => entry.value);
+
+const title = issue
+	? `${issue.volume?.name ?? "Issue"} #${issue.issue_number}`
+	: detail.kind === "missing"
+		? "Issue not found"
+		: "Issue details unavailable";
+---
+
+<Layout title={title}>
+	{issue ? (
+		<>
+			<Breadcrumbs
+				crumbs={[
+					{ title: "Series", url: "/series" },
+					...(issue.volume && seriesUrl
+						? [{ title: issue.volume.name, url: seriesUrl }]
+						: []),
+					{ title: `#${issue.issue_number}` },
+				]}
+			/>
+
+			<div class={styles["issue-layout"]}>
+				<div class:list={[styles["issue-title"], "flex flex-col gap-3"]}>
+					{issue.volume && <EyebrowLabel>{issue.volume.name}</EyebrowLabel>}
+					<PageHeading>
+						{issue.name ? (
+							<>
+								{issue.name}
+								<span class="ml-3 text-2xl font-bold text-slate-500">
+									#{issue.issue_number}
+								</span>
+							</>
+						) : (
+							<>
+								Issue <span class="text-amber-500">#{issue.issue_number}</span>
+							</>
+						)}
+					</PageHeading>
+					<p class="text-xs font-bold uppercase tracking-widest text-slate-400">
+						From ComicVine · Not in your library
+					</p>
+				</div>
+
+				<div
+					class:list={[
+						styles["issue-cover"],
+						"relative mx-auto h-[360px] w-[240px] overflow-hidden",
+					]}
+				>
+					<div class="absolute inset-0 overflow-hidden rounded-sm bg-slate-700 shadow-2xl ring-1 ring-white/10">
+						{cover && (
+							<img
+								src={cover}
+								alt={title}
+								width={240}
+								height={360}
+								class="aspect-[2/3] w-full object-cover"
+							/>
+						)}
+					</div>
+				</div>
+
+				<div
+					class:list={[
+						styles["issue-read"],
+						"flex flex-col items-center gap-2 text-center",
+					]}
+				>
+					{seriesUrl && (
+						<a
+							href={seriesUrl}
+							class="flex h-12 items-center border border-slate-700 bg-slate-800 px-3 text-xs font-bold uppercase tracking-widest text-slate-300 transition-colors hover:border-amber-500 hover:text-amber-500"
+						>
+							Go to series
+						</a>
+					)}
+					<p class="max-w-[240px] text-xs text-slate-400">
+						Reading and downloads appear once this issue is in your library.
+					</p>
+				</div>
+
+				{meta.length > 0 && (
+					<dl
+						class:list={[
+							styles["issue-meta"],
+							"flex flex-col gap-2 border-t border-slate-800 pt-4",
+						]}
+					>
+						{meta.map(({ label, value }) => (
+							<div class="flex justify-between">
+								<dt class="text-xs uppercase tracking-widest text-slate-400">
+									{label}
+								</dt>
+								<dd class="text-xs font-semibold text-slate-300">
+									{value?.slice(0, 10)}
+								</dd>
+							</div>
+						))}
+					</dl>
+				)}
+
+				{synopsis.length > 0 && (
+					<div class:list={[styles["issue-desc"], "flex flex-col gap-2"]}>
+						<SubHeading>Synopsis</SubHeading>
+						<div class="flex max-w-2xl flex-col gap-3 text-sm leading-relaxed text-slate-300">
+							{synopsis.map((paragraph) => (
+								<p>{paragraph}</p>
+							))}
+						</div>
+					</div>
+				)}
+
+				{creators.size > 0 && (
+					<div class:list={[styles["issue-creators"], "flex flex-col gap-4"]}>
+						<SubHeading>Creators</SubHeading>
+						<dl class="grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-3">
+							{[...creators].map(([label, names]) => (
+								<div class="flex flex-col gap-1">
+									<dt class="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+										{label}
+									</dt>
+									{names.map((name) => (
+										<dd class="text-sm text-slate-300">{name}</dd>
+									))}
+								</div>
+							))}
+						</dl>
+					</div>
+				)}
+			</div>
+		</>
+	) : detail.kind === "unavailable" ? (
+		<>
+			<Breadcrumbs crumbs={[{ title: "Series", url: "/series" }]} />
+			<PageHeading class="mb-6">Issue details unavailable</PageHeading>
+			<ComicvineUnavailable
+				reason={detail.reason}
+				fallback="This issue isn't in your library, so its details come from ComicVine."
+			/>
+		</>
+	) : (
+		<EmptyState
+			eyebrow="Not found"
+			title="This issue doesn't exist"
+			actions={[{ href: "/series", label: "Browse your series" }]}
+		>
+			Neither your library nor ComicVine has an issue with this ID.
+		</EmptyState>
+	)}
+</Layout>

@@ -102,6 +102,7 @@ Search, the series list and series details use 24 results per page. The series A
 - Browsing is limited to the first 10,000 results per source. Page 417 at size 24 requests only the remaining 16 results. `total` reports the source count, while `totalPages` counts reachable pages.
 - A request past the end fetches the last available page once the total is known. Empty results return page 1 with zero pages and require no second query. Library search and ComicVine use the same offset and the larger page count, so the shorter list can end first.
 - The series detail query retrieves identity and reading totals across the whole series. Only a series absent from the library falls back to ComicVine.
+- An issue absent from the library is shown read-only from ComicVine at the same `/comic/:id` URL (rewritten to `/comic/:id/comicvine`), with no read or download actions. A non-numeric ID or ComicVine's not-found answers 404, a ComicVine outage 503 and an Elasticsearch outage 503 before ComicVine is asked. The cover is hotlinked in the browser, never fetched by the server.
 - Changing sort or filters resets the page to 1. Links retain other query parameters, including repeated keys.
 
 ### Elasticsearch (self-hosted)

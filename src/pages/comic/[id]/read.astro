@@ -22,9 +22,9 @@ try {
 	});
 }
 
-if (!issue) return Astro.redirect("/series");
-if (issue.download_status !== "Downloaded")
-	return Astro.redirect(`/comic/${id}`);
+// Not readable yet: the detail page explains why (library or Comic Vine).
+if (issue?.download_status !== "Downloaded")
+	return Astro.redirect(`/comic/${encodeURIComponent(id)}`);
 
 const [nextIssue, adjacency] = await Promise.all([
 	getNextDownloadedIssue(issue),
