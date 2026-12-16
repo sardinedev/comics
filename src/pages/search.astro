@@ -43,27 +43,40 @@ const filtered = hasActiveFilters(filters);
 	<div class="mb-8 border-b border-slate-800 pb-6">
 		<EyebrowLabel class="mb-1">Search results</EyebrowLabel>
 		<PageHeading>{q || "Search"}</PageHeading>
-		<form method="get" action="/search" class="mt-4 flex gap-2">
-			{Array.from(
-				Astro.url.searchParams,
-				([key, value]) =>
-					key !== "q" &&
-					key !== "page" && <input type="hidden" name={key} value={value} />,
-			)}
-			<input
-				type="search"
-				name="q"
-				value={q}
-				placeholder="Search series…"
-				class="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white placeholder:text-slate-400 focus:border-slate-500 focus:outline-none"
-			>
-			<button
-				type="submit"
-				class="flex h-12 items-center border border-slate-700 bg-slate-800 px-3 text-xs font-bold uppercase tracking-widest text-slate-300 transition-colors hover:border-amber-500 hover:text-amber-500"
-			>
-				Search
-			</button>
-		</form>
+		<search class="mt-4 block">
+			<form method="get" action="/search">
+				<label
+					for="search-query"
+					class="mb-2 block text-xs font-bold uppercase tracking-widest text-slate-400"
+				>
+					Search series
+				</label>
+				<div class="flex gap-2">
+					{Array.from(
+						Astro.url.searchParams,
+						([key, value]) =>
+							key !== "q" &&
+							key !== "page" && (
+								<input type="hidden" name={key} value={value} />
+							),
+					)}
+					<input
+						id="search-query"
+						type="search"
+						name="q"
+						value={q}
+						placeholder="Search series…"
+						class="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white placeholder:text-slate-400 focus:border-slate-500 focus:outline-none"
+					>
+					<button
+						type="submit"
+						class="flex h-12 items-center border border-slate-700 bg-slate-800 px-3 text-xs font-bold uppercase tracking-widest text-slate-300 transition-colors hover:border-amber-500 hover:text-amber-500"
+					>
+						Search
+					</button>
+				</div>
+			</form>
+		</search>
 	</div>
 
 	{q && q.length < 2 && (
@@ -78,14 +91,22 @@ const filtered = hasActiveFilters(filters);
 				class="mb-6 flex items-center justify-between"
 				style="anchor-name: --util-anchor"
 			>
-				<PageCount
-					currentPage={page}
-					totalPages={hasResults ? totalPages : 0}
-				/>
-				<div class="flex items-center gap-2">
+				<div class="flex flex-col gap-1">
+					<PageCount
+						currentPage={page}
+						totalPages={hasResults ? totalPages : 0}
+					/>
+					<p id="search-controls-scope" class="text-xs text-slate-400">
+						Filters and sort apply to library results only
+					</p>
+				</div>
+				<fieldset
+					class="flex min-w-0 items-center gap-2"
+					aria-labelledby="search-controls-scope"
+				>
 					<FilterControls filterOptions={filterOptions} />
 					<SortControls />
-				</div>
+				</fieldset>
 			</section>
 
 			<ActiveFilters defaultSortLabel="Relevance" />
@@ -147,6 +168,10 @@ const filtered = hasActiveFilters(filters);
 						<div>
 							<EyebrowLabel class="mb-1">ComicVine</EyebrowLabel>
 							<h2 class="text-2xl tracking-tight text-white">On ComicVine</h2>
+							<p class="mt-1 text-xs text-slate-400">
+								Matched by name, newest first. Library filters and sort don't
+								apply.
+							</p>
 						</div>
 						{!cvError && (
 							<span class="text-xs font-bold uppercase tracking-widest text-slate-400">

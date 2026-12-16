@@ -53,6 +53,12 @@ function connectivity(initiallyOffline: boolean): {
 	};
 }
 
+async function press(key: string, times = 1) {
+	for (let step = 0; step < times; step++) {
+		await userEvent.keyboard(`{${key}}`);
+	}
+}
+
 function openSearch() {
 	window.dispatchEvent(new CustomEvent("open-search"));
 }
@@ -81,18 +87,20 @@ describe("SearchBar", () => {
 			.element(page.getByText("Offline · Searching downloaded comics only"))
 			.toBeInTheDocument();
 		await page
-			.getByRole("searchbox", { name: "Search downloaded comics" })
+			.getByRole("combobox", { name: "Search downloaded comics" })
 			.fill("Saga");
 
-		const result = page.getByRole("link", { name: /Saga #1/ });
+		const result = page.getByRole("option", { name: /Saga #1/ });
 		await expect.element(result).toBeInTheDocument();
 		await expect
 			.element(result)
 			.toHaveAttribute("href", "/comic/issue%2F1/read");
 		await expect.element(result).toMatchTextContent("Downloaded");
-		await expect
-			.element(result.getByRole("img"))
-			.toHaveAttribute("src", "/covers/saga-1.jpg");
+		expect(
+			(result.element() as HTMLElement)
+				.querySelector("img")
+				?.getAttribute("src"),
+		).toBe("/covers/saga-1.jpg");
 		expect(mockedSearchDownloadedComics).toHaveBeenCalledWith("Saga");
 		expect(networkFetch).not.toHaveBeenCalled();
 	});
@@ -102,7 +110,7 @@ describe("SearchBar", () => {
 		mockedSearchDownloadedComics.mockResolvedValue([]);
 		await render(<SearchBar connectivity={status.source} />);
 		openSearch();
-		const searchbox = page.getByRole("searchbox", {
+		const searchbox = page.getByRole("combobox", {
 			name: "Search downloaded comics",
 		});
 		await searchbox.fill("Batman");
@@ -119,7 +127,7 @@ describe("SearchBar", () => {
 		await render(<SearchBar connectivity={status.source} />);
 		openSearch();
 		await page
-			.getByRole("searchbox", { name: "Search downloaded comics" })
+			.getByRole("combobox", { name: "Search downloaded comics" })
 			.fill("Saga");
 		await expect
 			.element(
@@ -165,10 +173,10 @@ describe("SearchBar", () => {
 		await render(<SearchBar connectivity={status.source} />);
 		openSearch();
 
-		const searchbox = page.getByRole("searchbox", { name: "Search series" });
+		const searchbox = page.getByRole("combobox", { name: "Search series" });
 		await searchbox.fill("Saga");
-		const libraryResult = page.getByRole("link", { name: /^Saga 2012/ });
-		const comicVineResult = page.getByRole("link", {
+		const libraryResult = page.getByRole("option", { name: /^Saga 2012/ });
+		const comicVineResult = page.getByRole("option", {
 			name: /^Saga Deluxe 2013/,
 		});
 		await expect.element(libraryResult).toBeInTheDocument();
@@ -192,16 +200,14 @@ describe("SearchBar", () => {
 		const status = connectivity(false);
 		await render(<SearchBar connectivity={status.source} />);
 		openSearch();
-		await page.getByRole("searchbox", { name: "Search series" }).fill("Saga");
+		await page.getByRole("combobox", { name: "Search series" }).fill("Saga");
 		status.setOffline(true);
 
 		await expect
-			.element(
-				page.getByRole("searchbox", { name: "Search downloaded comics" }),
-			)
+			.element(page.getByRole("combobox", { name: "Search downloaded comics" }))
 			.toBeInTheDocument();
 		await expect
-			.element(page.getByRole("link", { name: /Saga #2/ }))
+			.element(page.getByRole("option", { name: /Saga #2/ }))
 			.toBeInTheDocument();
 		expect(mockedSearchDownloadedComics).toHaveBeenCalledWith("Saga");
 	});
@@ -214,7 +220,7 @@ describe("SearchBar", () => {
 		const status = connectivity(false);
 		await render(<SearchBar connectivity={status.source} />);
 		openSearch();
-		await page.getByRole("searchbox", { name: "Search series" }).fill("Saga");
+		await page.getByRole("combobox", { name: "Search series" }).fill("Saga");
 
 		await expect
 			.element(
@@ -249,7 +255,7 @@ describe("SearchBar", () => {
 		async function search() {
 			await render(<SearchBar connectivity={connectivity(false).source} />);
 			openSearch();
-			await page.getByRole("searchbox", { name: "Search series" }).fill("Saga");
+			await page.getByRole("combobox", { name: "Search series" }).fill("Saga");
 		}
 
 		test("keeps library results when ComicVine times out", async () => {
@@ -265,7 +271,7 @@ describe("SearchBar", () => {
 			await search();
 
 			await expect
-				.element(page.getByRole("link", { name: /^Saga 2012/ }))
+				.element(page.getByRole("option", { name: /^Saga 2012/ }))
 				.toHaveAttribute("href", "/series/100");
 			await expect
 				.element(page.getByRole("alert"))
@@ -297,7 +303,7 @@ describe("SearchBar", () => {
 			await search();
 
 			await expect
-				.element(page.getByRole("link", { name: /^Saga 2012/ }))
+				.element(page.getByRole("option", { name: /^Saga 2012/ }))
 				.toBeInTheDocument();
 			await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
 		});
@@ -321,17 +327,17 @@ describe("SearchBar", () => {
 			);
 			await render(<SearchBar connectivity={connectivity(false).source} />);
 			openSearch();
-			const searchbox = page.getByRole("searchbox", { name: "Search series" });
+			const searchbox = page.getByRole("combobox", { name: "Search series" });
 			await searchbox.fill("Batman");
 			await expect
-				.element(page.getByRole("link", { name: /^Batman 2016/ }))
+				.element(page.getByRole("option", { name: /^Batman 2016/ }))
 				.toBeInTheDocument();
 
 			await searchbox.fill("Saga");
 
 			await expect.element(page.getByText("Searching…")).toBeInTheDocument();
 			await expect
-				.element(page.getByRole("link", { name: /^Batman 2016/ }))
+				.element(page.getByRole("option", { name: /^Batman 2016/ }))
 				.not.toBeInTheDocument();
 		});
 
@@ -352,11 +358,11 @@ describe("SearchBar", () => {
 				),
 			);
 			await search();
-			const comicVineResult = page.getByRole("link", {
+			const comicVineResult = page.getByRole("option", {
 				name: /^Saga Deluxe 2013/,
 			});
 			await expect.element(comicVineResult).toBeInTheDocument();
-			await page.getByRole("searchbox", { name: "Search series" }).click();
+			await page.getByRole("combobox", { name: "Search series" }).click();
 			await userEvent.keyboard("{ArrowDown}");
 			await expect.element(comicVineResult).toHaveClass(/bg-slate-800/);
 
@@ -366,7 +372,7 @@ describe("SearchBar", () => {
 				]),
 			);
 
-			const libraryResult = page.getByRole("link", { name: /^Saga 2012/ });
+			const libraryResult = page.getByRole("option", { name: /^Saga 2012/ });
 			await expect.element(libraryResult).toBeInTheDocument();
 			await expect.element(libraryResult).not.toHaveClass("bg-slate-800");
 			await expect.element(comicVineResult).not.toHaveClass("bg-slate-800");
@@ -397,7 +403,7 @@ describe("SearchBar", () => {
 			await search();
 
 			await expect
-				.element(page.getByRole("link", { name: /^Saga Deluxe 2013/ }))
+				.element(page.getByRole("option", { name: /^Saga Deluxe 2013/ }))
 				.toBeInTheDocument();
 			await expect
 				.element(page.getByRole("alert"))
@@ -431,18 +437,18 @@ describe("SearchBar", () => {
 			vi.stubGlobal("fetch", networkFetch);
 			await render(<SearchBar connectivity={connectivity(true).source} />);
 			openSearch();
-			const searchbox = page.getByRole("searchbox", {
+			const searchbox = page.getByRole("combobox", {
 				name: "Search downloaded comics",
 			});
 			await searchbox.fill("Saga");
 			await expect
-				.element(page.getByRole("link", { name: /^Saga #1\b/ }))
+				.element(page.getByRole("option", { name: /^Saga #1\b/ }))
 				.toBeInTheDocument();
 			return { searchbox, networkFetch };
 		}
 
-		const resultLinks = () => page.getByRole("link", { name: /^Saga #\d+/ });
-		const showMore = () => page.getByRole("button", { name: /^Show \d+ more/ });
+		const resultLinks = () => page.getByRole("option", { name: /^Saga #\d+/ });
+		const showMore = () => page.getByRole("option", { name: /^Show \d+ more/ });
 
 		test("shows exactly five matches without a show-more control", async () => {
 			await searchOffline(5);
@@ -461,7 +467,7 @@ describe("SearchBar", () => {
 
 			await showMore().click();
 			await expect
-				.element(page.getByRole("link", { name: /^Saga #25\b/ }))
+				.element(page.getByRole("option", { name: /^Saga #25\b/ }))
 				.toBeInTheDocument();
 			expect(resultLinks().elements()).toHaveLength(25);
 			await expect
@@ -470,22 +476,22 @@ describe("SearchBar", () => {
 
 			await showMore().click();
 			await expect
-				.element(page.getByRole("link", { name: /^Saga #37\b/ }))
+				.element(page.getByRole("option", { name: /^Saga #37\b/ }))
 				.toHaveAttribute("href", "/comic/issue-37/read");
 			expect(resultLinks().elements()).toHaveLength(37);
 			await expect.element(showMore()).not.toBeInTheDocument();
 			expect(networkFetch).not.toHaveBeenCalled();
 		});
 
-		test("arrowing past the fifth match reveals and selects the sixth", async () => {
+		test("arrowing to Show more and pressing Enter reveals and selects the sixth", async () => {
 			const { searchbox } = await searchOffline(7);
 			await searchbox.click();
 
-			for (let step = 0; step < 6; step++) {
-				await userEvent.keyboard("{ArrowDown}");
-			}
+			await press("ArrowDown", 6);
+			await expect.element(showMore()).toHaveAttribute("aria-selected", "true");
+			await press("Enter");
 
-			const sixth = page.getByRole("link", { name: /^Saga #6\b/ });
+			const sixth = page.getByRole("option", { name: /^Saga #6\b/ });
 			await expect.element(sixth).toHaveClass("bg-slate-800");
 			await expect
 				.element(sixth)
@@ -501,7 +507,7 @@ describe("SearchBar", () => {
 			await expect
 				.element(page.getByText("Showing 25 of 30 downloaded comics"))
 				.toBeInTheDocument();
-			const third = page.getByRole("link", { name: /^Saga #3\b/ });
+			const third = page.getByRole("option", { name: /^Saga #3\b/ });
 			await third.hover();
 			await expect.element(third).toHaveClass("bg-slate-800");
 		});
@@ -516,15 +522,17 @@ describe("SearchBar", () => {
 				try {
 					const { searchbox } = await searchOffline(37);
 					await searchbox.click();
-					for (let step = 0; step < 26; step++) {
-						await userEvent.keyboard("{ArrowDown}");
-					}
+					// Show more is an option after each step: reveal twice to reach #26.
+					await press("ArrowDown", 6);
+					await press("Enter");
+					await press("ArrowDown", 20);
+					await press("Enter");
 
 					const dialog = document.querySelector("dialog") as HTMLDialogElement;
 					const field = (
 						searchbox.element() as HTMLElement
 					).getBoundingClientRect();
-					const active = page.getByRole("link", { name: /^Saga #26\b/ });
+					const active = page.getByRole("option", { name: /^Saga #26\b/ });
 					await expect.element(active).toHaveClass("bg-slate-800");
 					const row = (active.element() as HTMLElement).getBoundingClientRect();
 					expect(dialog.scrollTop).toBeGreaterThan(0);
@@ -534,7 +542,7 @@ describe("SearchBar", () => {
 					expect(row.bottom).toBeLessThanOrEqual(dialog.clientHeight + 1);
 
 					const scrolled = dialog.scrollTop;
-					await page.getByRole("link", { name: /^Saga #24\b/ }).hover();
+					await page.getByRole("option", { name: /^Saga #24\b/ }).hover();
 					expect(dialog.scrollTop).toBe(scrolled);
 				} finally {
 					await page.viewport(414, 896);
@@ -546,13 +554,13 @@ describe("SearchBar", () => {
 			const { searchbox } = await searchOffline(30);
 			await showMore().click();
 			await expect
-				.element(page.getByRole("link", { name: /^Saga #25\b/ }))
+				.element(page.getByRole("option", { name: /^Saga #25\b/ }))
 				.toBeInTheDocument();
 
 			await searchbox.fill("Saga 1");
 
 			await expect
-				.element(page.getByRole("link", { name: /^Saga #25\b/ }))
+				.element(page.getByRole("option", { name: /^Saga #25\b/ }))
 				.not.toBeInTheDocument();
 			expect(resultLinks().elements()).toHaveLength(5);
 		});
@@ -577,16 +585,185 @@ describe("SearchBar", () => {
 		);
 		await render(<SearchBar connectivity={connectivity(false).source} />);
 		openSearch();
-		await page.getByRole("searchbox", { name: "Search series" }).fill("Saga");
+		await page.getByRole("combobox", { name: "Search series" }).fill("Saga");
 
 		await expect
-			.element(page.getByRole("link", { name: "See all library results" }))
+			.element(page.getByRole("option", { name: "See all library results" }))
 			.toHaveAttribute("href", "/search?q=Saga");
 		expect(
-			page.getByRole("link", { name: /^Saga \d 2012/ }).elements(),
+			page.getByRole("option", { name: /^Saga \d 2012/ }).elements(),
 		).toHaveLength(5);
 		await expect
-			.element(page.getByRole("button", { name: /^Show \d+ more/ }))
+			.element(page.getByRole("option", { name: /^Show \d+ more/ }))
 			.not.toBeInTheDocument();
+	});
+
+	describe("combobox semantics", () => {
+		function stubOnline() {
+			vi.stubGlobal(
+				"fetch",
+				vi.fn((input: RequestInfo | URL) =>
+					Promise.resolve(
+						Response.json(
+							String(input).startsWith("/api/search/comicvine")
+								? [{ id: 200, name: "Saga Deluxe", start_year: "2013" }]
+								: [
+										{
+											series_id: "100",
+											series_name: "Saga",
+											series_year: "2012",
+										},
+									],
+						),
+					),
+				),
+			);
+		}
+
+		async function searchOnline() {
+			stubOnline();
+			await render(<SearchBar connectivity={connectivity(false).source} />);
+			openSearch();
+			const combobox = page.getByRole("combobox", { name: "Search series" });
+			await combobox.fill("Saga");
+			await expect
+				.element(page.getByRole("option", { name: /^Saga Deluxe 2013/ }))
+				.toBeInTheDocument();
+			return combobox;
+		}
+
+		/** Records link navigations instead of leaving the test page. */
+		function captureNavigation() {
+			const visited: string[] = [];
+			const onClick = (event: MouseEvent) => {
+				const link = (event.target as Element).closest("a");
+				if (!link) return;
+				event.preventDefault();
+				visited.push(link.getAttribute("href") ?? "");
+			};
+			window.addEventListener("click", onClick, true);
+			return {
+				visited,
+				stop: () => window.removeEventListener("click", onClick, true),
+			};
+		}
+
+		test("labels the field and exposes the listbox and its groups", async () => {
+			const combobox = await searchOnline();
+			const listbox = page.getByRole("listbox", { name: "Search results" });
+
+			await expect.element(combobox).toHaveAttribute("aria-expanded", "true");
+			await expect
+				.element(combobox)
+				.toHaveAttribute(
+					"aria-controls",
+					(listbox.element() as HTMLElement).id,
+				);
+			await expect
+				.element(listbox.getByRole("group", { name: "In your library" }))
+				.toBeInTheDocument();
+			await expect
+				.element(listbox.getByRole("group", { name: "ComicVine" }))
+				.toBeInTheDocument();
+			await expect
+				.element(
+					page.getByText(
+						"Showing 2 results. Use the arrow keys to choose one.",
+					),
+				)
+				.toBeInTheDocument();
+		});
+
+		test("points aria-activedescendant at the keyboard-selected option", async () => {
+			const combobox = await searchOnline();
+			const library = page.getByRole("option", { name: /^Saga 2012/ });
+			const comicVine = page.getByRole("option", { name: /^Saga Deluxe 2013/ });
+			await combobox.click();
+
+			expect(combobox.element().hasAttribute("aria-activedescendant")).toBe(
+				false,
+			);
+			await press("ArrowDown");
+			await expect
+				.element(combobox)
+				.toHaveAttribute(
+					"aria-activedescendant",
+					(library.element() as HTMLElement).id,
+				);
+			await expect.element(library).toHaveAttribute("aria-selected", "true");
+			await expect.element(comicVine).toHaveAttribute("aria-selected", "false");
+
+			await press("ArrowDown");
+			await expect
+				.element(combobox)
+				.toHaveAttribute(
+					"aria-activedescendant",
+					(comicVine.element() as HTMLElement).id,
+				);
+			await expect.element(comicVine).toHaveAttribute("aria-selected", "true");
+		});
+
+		test("Enter follows the selected option's link", async () => {
+			const navigation = captureNavigation();
+			try {
+				const combobox = await searchOnline();
+				await combobox.click();
+				await press("ArrowDown", 2);
+				await press("Enter");
+
+				expect(navigation.visited).toEqual(["/series/200"]);
+			} finally {
+				navigation.stop();
+			}
+		});
+
+		test("options stay normal links for pointer navigation", async () => {
+			const navigation = captureNavigation();
+			try {
+				await searchOnline();
+				const library = page.getByRole("option", { name: /^Saga 2012/ });
+				await expect.element(library).toHaveAttribute("href", "/series/100");
+				await library.click();
+
+				expect(navigation.visited).toEqual(["/series/100"]);
+			} finally {
+				navigation.stop();
+			}
+		});
+
+		test("keeps focus on the field and references the listbox only while open", async () => {
+			stubOnline();
+			await render(<SearchBar connectivity={connectivity(false).source} />);
+			openSearch();
+			const combobox = page.getByRole("combobox", { name: "Search series" });
+			await expect.element(combobox).toHaveAttribute("aria-expanded", "false");
+			expect(combobox.element().hasAttribute("aria-controls")).toBe(false);
+
+			await combobox.fill("Saga");
+			const option = page.getByRole("option", { name: /^Saga 2012/ });
+			await expect.element(option).toHaveAttribute("tabindex", "-1");
+			await expect.element(combobox).toHaveAttribute("aria-expanded", "true");
+		});
+
+		test("opens saved comics as full document loads for the offline reader", async () => {
+			mockedSearchDownloadedComics.mockResolvedValue([comic("issue-1", 1)]);
+			await render(<SearchBar connectivity={connectivity(true).source} />);
+			openSearch();
+			await page
+				.getByRole("combobox", { name: "Search downloaded comics" })
+				.fill("Saga");
+
+			await expect
+				.element(page.getByRole("option", { name: /^Saga #1\b/ }))
+				.toHaveAttribute("data-astro-reload");
+		});
+
+		test("Escape closes the dialog", async () => {
+			const combobox = await searchOnline();
+			await combobox.click();
+			await press("Escape");
+
+			expect(document.querySelector("dialog")?.open).toBe(false);
+		});
 	});
 });

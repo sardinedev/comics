@@ -7,6 +7,7 @@ import {
 import type { OfflineComicRecord } from "@lib/offline/types";
 import {
 	useEffect,
+	useId,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -29,10 +30,27 @@ type CVResult = {
 	cover_url?: string;
 };
 
-type VisibleResult =
-	| ({ type: "library" } & LibraryResult)
-	| ({ type: "cv" } & CVResult)
-	| ({ type: "downloaded" } & OfflineComicRecord);
+type Section = "downloaded" | "library" | "cv";
+
+const SECTION_LABELS: Record<Section, string> = {
+	downloaded: "Downloaded comics",
+	library: "In your library",
+	cv: "ComicVine",
+};
+
+/**
+ * One keyboard-selectable row of the results listbox: a result, a "See all"
+ * link, or the offline "Show more" action.
+ */
+type SearchOption = {
+	key: string;
+	section: Section;
+	href?: string;
+	/** Load the page as a document (no ClientRouter swap), e.g. the offline reader. */
+	reload?: boolean;
+	result?: { cover?: string; name: string; meta: string };
+	label?: string;
+};
 
 /** An online source whose request failed while the other one answered. */
 type OnlineSource = "library" | "cv";
@@ -69,39 +87,72 @@ function issueLabel(comic: OfflineComicRecord): string {
 	return `${comic.seriesName} #${comic.issueNumber}`;
 }
 
-function downloadedIssueMeta(comic: OfflineComicRecord): string {
-	return ["Downloaded", comic.issueName, comic.seriesYear]
-		.filter(Boolean)
-		.join(" · ");
+function joinMeta(...parts: (string | undefined)[]): string {
+	return parts.filter(Boolean).join(" · ");
 }
 
-function ResultItem({
-	cover,
-	name,
-	meta,
-	href,
+function downloadedIssueMeta(comic: OfflineComicRecord): string {
+	return joinMeta("Downloaded", comic.issueName, comic.seriesYear);
+}
+
+function OptionRow({
+	id,
+	option,
 	active,
 	onHover,
+	onActivate,
 }: {
-	cover?: string;
-	name: string;
-	meta: string;
-	href: string;
+	id: string;
+	option: SearchOption;
 	active: boolean;
 	onHover: (event: MouseEvent) => void;
+	onActivate: () => void;
 }) {
+	const shared = {
+		id,
+		role: "option",
+		// Focus stays on the combobox; options are chosen with the arrow keys.
+		tabIndex: -1,
+		"aria-selected": active,
+		"data-active": active || undefined,
+		onMouseMove: onHover,
+	} as const;
+
+	if (!option.result) {
+		const footerClass = `${RESULT_FOOTER_CLASS} w-full scroll-mt-14 text-left ${active ? "bg-slate-800" : ""}`;
+		// The offline "Show more" is an action, not a destination.
+		return option.href ? (
+			<a {...shared} href={option.href} class={footerClass}>
+				{option.label}
+			</a>
+		) : (
+			// biome-ignore lint/a11y/useKeyWithClickEvents: the combobox input handles Enter for every option.
+			<div
+				{...shared}
+				// Repeated from `shared` so Biome can see the role and focusability.
+				role="option"
+				tabIndex={-1}
+				onClick={onActivate}
+				class={`${footerClass} cursor-pointer`}
+			>
+				{option.label}
+			</div>
+		);
+	}
+
+	const { cover, name, meta } = option.result;
 	return (
 		<a
-			href={href}
-			data-active={active || undefined}
+			{...shared}
+			href={option.href}
+			data-astro-reload={option.reload || undefined}
 			class={`flex scroll-mt-14 items-center gap-3 px-4 py-3 transition-colors sm:py-2.5 ${active ? "bg-slate-800" : "hover:bg-slate-800/60"}`}
-			onMouseMove={onHover}
 		>
 			<div class="h-12 w-8 flex-shrink-0 overflow-hidden bg-slate-800 ring-1 ring-white/5 sm:h-11">
 				{cover ? (
 					<img
 						src={cover}
-						alt={`${name} cover`}
+						alt=""
 						class="h-full w-full object-cover"
 						loading="lazy"
 					/>
@@ -138,15 +189,20 @@ function ResultItem({
 }
 
 function SectionLabel({
+	id,
 	children,
 	loading,
 }: {
+	id: string;
 	children: string;
 	loading: boolean;
 }) {
 	return (
 		<div class="flex items-center gap-2 border-b border-slate-800 px-4 py-2">
-			<span class="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+			<span
+				id={id}
+				class="text-[10px] font-bold uppercase tracking-widest text-slate-400"
+			>
 				{children}
 			</span>
 			{loading && (
@@ -198,31 +254,116 @@ export function SearchBar({
 		() => downloadedResults.slice(0, downloadedLimit),
 		[downloadedLimit, downloadedResults],
 	);
-	const visibleResults = useMemo<VisibleResult[]>(
-		() =>
-			offline
-				? shownDownloaded.map((result) => ({
-						type: "downloaded" as const,
-						...result,
-					}))
-				: [
-						...libraryResults
-							.slice(0, RESULT_PREVIEW_LIMIT)
-							.map((result) => ({ type: "library" as const, ...result })),
-						...cvResults
-							.slice(0, RESULT_PREVIEW_LIMIT)
-							.map((result) => ({ type: "cv" as const, ...result })),
-					],
-		[cvResults, libraryResults, offline, shownDownloaded],
-	);
 	const hiddenDownloaded = offline
 		? downloadedResults.length - shownDownloaded.length
 		: 0;
+	const options = useMemo<SearchOption[]>(() => {
+		if (offline) {
+			const list: SearchOption[] = shownDownloaded.map((comic) => ({
+				key: `downloaded-${comic.issueId}`,
+				section: "downloaded",
+				href: `/comic/${encodeURIComponent(comic.issueId)}/read`,
+				// The service worker serves the saved reader only to document loads.
+				reload: true,
+				result: {
+					cover: comic.coverCacheKey,
+					name: issueLabel(comic),
+					meta: downloadedIssueMeta(comic),
+				},
+			}));
+			if (hiddenDownloaded > 0) {
+				list.push({
+					key: "downloaded-more",
+					section: "downloaded",
+					label: `Show ${Math.min(DOWNLOADED_PAGE_SIZE, hiddenDownloaded)} more · ${shownDownloaded.length} of ${downloadedResults.length}`,
+				});
+			}
+			return list;
+		}
+		const seeAll = `/search?q=${encodeURIComponent(query.trim())}`;
+		/** A five-row preview, plus "See all" when the source hit its sentinel. */
+		function onlineSection<T>(
+			section: OnlineSource,
+			results: T[],
+			seeAllLabel: string,
+			toOption: (result: T) => Omit<SearchOption, "section">,
+		): SearchOption[] {
+			const list: SearchOption[] = results
+				.slice(0, RESULT_PREVIEW_LIMIT)
+				.map((result) => ({ ...toOption(result), section }));
+			if (results.length === SEARCH_RESULT_LIMIT) {
+				list.push({
+					key: `${section}-all`,
+					section,
+					href: seeAll,
+					label: seeAllLabel,
+				});
+			}
+			return list;
+		}
+		return [
+			...onlineSection(
+				"library",
+				libraryResults,
+				"See all library results",
+				(result) => ({
+					key: `library-${result.series_id}`,
+					href: `/series/${result.series_id}`,
+					result: {
+						cover: result.series_cover_url,
+						name: result.series_name,
+						meta: joinMeta(result.series_year, result.series_publisher),
+					},
+				}),
+			),
+			...onlineSection(
+				"cv",
+				cvResults,
+				"See all ComicVine results",
+				(result) => ({
+					key: `cv-${result.id}`,
+					href: `/series/${result.id}`,
+					result: {
+						cover: result.cover_url,
+						name: result.name,
+						meta: joinMeta(result.start_year, result.publisher),
+					},
+				}),
+			),
+		];
+	}, [
+		cvResults,
+		downloadedResults.length,
+		hiddenDownloaded,
+		libraryResults,
+		offline,
+		query,
+		shownDownloaded,
+	]);
+	// Sections render in order, each with its options and their list indexes.
+	const groups = useMemo(
+		() =>
+			(Object.keys(SECTION_LABELS) as Section[]).flatMap((section) => {
+				const entries = options.flatMap((option, index) =>
+					option.section === section ? [{ option, index }] : [],
+				);
+				return entries.length > 0 ? [{ section, entries }] : [];
+			}),
+		[options],
+	);
 	// Only keyboard moves scroll the list; mouse hover must not nudge it.
 	const scrollToActive = useRef(false);
-	const cvOffset = Math.min(libraryResults.length, RESULT_PREVIEW_LIMIT);
+	const baseId = useId();
+	const inputId = `${baseId}-input`;
+	const listboxId = `${baseId}-listbox`;
+	const optionId = (index: number) => `${baseId}-option-${index}`;
 	const loading = loadingLibrary || loadingCV || loadingDownloaded;
-	const hasAnyResults = visibleResults.length > 0;
+	const sectionLoading: Record<Section, boolean> = {
+		downloaded: loadingDownloaded,
+		library: loadingLibrary,
+		cv: loadingCV,
+	};
+	const hasAnyResults = options.length > 0;
 	const allOnlineFailed = failedSources.length === 2;
 	const alertMessage =
 		error ??
@@ -231,6 +372,15 @@ export function SearchBar({
 			: failedSources.length === 1
 				? `${SOURCE_LABELS[failedSources[0]]} search is unavailable right now. Try again in a moment.`
 				: null);
+	// One polite region for result counts; the active option is announced
+	// through aria-activedescendant, and empty or failed states have their own.
+	const resultCount = options.filter((option) => option.result).length;
+	const announcement =
+		resultCount === 0 || loading
+			? ""
+			: offline
+				? `Showing ${resultCount} of ${downloadedResults.length} downloaded comics`
+				: `Showing ${resultCount} result${resultCount === 1 ? "" : "s"}. Use the arrow keys to choose one.`;
 	const emptyLabel = offline
 		? "No downloaded comics"
 		: failedSources.length === 1
@@ -388,36 +538,40 @@ export function SearchBar({
 		dialogRef.current
 			?.querySelector("[data-active]")
 			?.scrollIntoView({ block: "nearest" });
-	}, [activeIndex]);
+		// Revealing more keeps the index on the old "Show more" slot, so the new
+		// rows (options) must trigger the scroll too.
+	}, [activeIndex, options]);
+
+	/** Enter and clicks share one path: links navigate natively, actions run. */
+	function activate(index: number) {
+		const option = options[index];
+		if (option?.href) {
+			document.getElementById(optionId(index))?.click();
+		} else if (option?.key === "downloaded-more") {
+			showMoreDownloaded();
+			inputRef.current?.focus();
+		}
+	}
+
+	/** Moves the selection, scrolling only when it actually changes. */
+	function moveSelection(next: number) {
+		if (next === activeIndex) return;
+		scrollToActive.current = true;
+		setActiveIndex(next);
+	}
 
 	function onKeyDown(event: KeyboardEvent) {
-		if (visibleResults.length === 0) return;
+		if (options.length === 0) return;
 
 		if (event.key === "ArrowDown") {
 			event.preventDefault();
-			// Arrowing past the last shown offline match reveals the next ones.
-			if (activeIndex === visibleResults.length - 1 && hiddenDownloaded > 0) {
-				showMoreDownloaded();
-				return;
-			}
-			scrollToActive.current = true;
-			setActiveIndex((current) =>
-				Math.min(current + 1, visibleResults.length - 1),
-			);
+			moveSelection(Math.min(activeIndex + 1, options.length - 1));
 		} else if (event.key === "ArrowUp") {
 			event.preventDefault();
-			scrollToActive.current = true;
-			setActiveIndex((current) => Math.max(current - 1, 0));
+			moveSelection(Math.max(activeIndex - 1, 0));
 		} else if (event.key === "Enter" && activeIndex >= 0) {
 			event.preventDefault();
-			const hit = visibleResults[activeIndex];
-			if (hit?.type === "downloaded") {
-				window.location.href = `/comic/${encodeURIComponent(hit.issueId)}/read`;
-			} else if (hit?.type === "library") {
-				window.location.href = `/series/${hit.series_id}`;
-			} else if (hit?.type === "cv") {
-				window.location.href = `/series/${hit.id}`;
-			}
+			activate(activeIndex);
 		}
 	}
 
@@ -443,7 +597,10 @@ export function SearchBar({
 			aria-label={offline ? "Search downloaded comics" : "Search series"}
 		>
 			<div class="w-full border-b border-slate-700 bg-slate-900 shadow-2xl shadow-black/60 sm:mx-auto sm:mt-16 sm:max-w-xl sm:border">
-				<div class="sticky top-0 z-10 flex items-center border-b border-slate-800 bg-slate-900">
+				<search class="sticky top-0 z-10 flex items-center border-b border-slate-800 bg-slate-900">
+					<label for={inputId} class="sr-only">
+						{offline ? "Search downloaded comics" : "Search series"}
+					</label>
 					<span
 						aria-hidden="true"
 						class="ml-4 mr-3 flex-shrink-0"
@@ -456,16 +613,25 @@ export function SearchBar({
 							transition: "background-color 150ms",
 						}}
 					/>
+					{/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: the combobox role is spread below, so Biome only sees the implicit searchbox. */}
 					<input
 						ref={inputRef}
+						id={inputId}
 						type="search"
+						// ARIA in HTML allows combobox on a list-less search input; Preact's
+						// types only list searchbox, so the role is spread past them.
+						{...({ role: "combobox" } as object)}
 						autoComplete="off"
 						spellcheck={false}
 						placeholder={
 							offline ? "Search downloaded comics…" : "Search series…"
 						}
-						aria-label={offline ? "Search downloaded comics" : "Search series"}
-						aria-controls="search-listbox"
+						aria-autocomplete="list"
+						aria-expanded={hasAnyResults}
+						aria-controls={hasAnyResults ? listboxId : undefined}
+						aria-activedescendant={
+							activeIndex >= 0 ? optionId(activeIndex) : undefined
+						}
 						value={query}
 						onInput={(event) =>
 							setQuery((event.target as HTMLInputElement).value)
@@ -483,7 +649,7 @@ export function SearchBar({
 					>
 						Cancel
 					</button>
-				</div>
+				</search>
 
 				{offline && (
 					<p
@@ -495,123 +661,33 @@ export function SearchBar({
 				)}
 
 				<p aria-live="polite" class="sr-only">
-					{shownDownloaded.length > RESULT_PREVIEW_LIMIT
-						? `Showing ${shownDownloaded.length} of ${downloadedResults.length} downloaded comics`
-						: ""}
+					{announcement}
 				</p>
 
 				{hasAnyResults && (
-					<ul id="search-listbox" aria-label="Search results">
-						{offline && downloadedResults.length > 0 && (
-							<>
-								<li>
-									<SectionLabel loading={loadingDownloaded}>
-										Downloaded comics
+					<div id={listboxId} role="listbox" aria-label="Search results">
+						{groups.map(({ section, entries }) => {
+							const labelId = `${baseId}-${section}`;
+							return (
+								// biome-ignore lint/a11y/useSemanticElements: a listbox groups its options with role="group"; a fieldset would be form semantics.
+								<div key={section} role="group" aria-labelledby={labelId}>
+									<SectionLabel id={labelId} loading={sectionLoading[section]}>
+										{SECTION_LABELS[section]}
 									</SectionLabel>
-								</li>
-								{shownDownloaded.map((comic, index) => (
-									<li key={comic.issueId}>
-										<ResultItem
-											cover={comic.coverCacheKey}
-											name={issueLabel(comic)}
-											meta={downloadedIssueMeta(comic)}
-											href={`/comic/${encodeURIComponent(comic.issueId)}/read`}
+									{entries.map(({ option, index }) => (
+										<OptionRow
+											key={option.key}
+											id={optionId(index)}
+											option={option}
 											active={activeIndex === index}
 											onHover={(event) => hoverResult(event, index)}
+											onActivate={() => activate(index)}
 										/>
-									</li>
-								))}
-								{hiddenDownloaded > 0 && (
-									<li>
-										<button
-											type="button"
-											onClick={() => {
-												showMoreDownloaded();
-												inputRef.current?.focus();
-											}}
-											class={`${RESULT_FOOTER_CLASS} w-full text-left`}
-										>
-											Show {Math.min(DOWNLOADED_PAGE_SIZE, hiddenDownloaded)}{" "}
-											more · {shownDownloaded.length} of{" "}
-											{downloadedResults.length}
-										</button>
-									</li>
-								)}
-							</>
-						)}
-
-						{!offline && libraryResults.length > 0 && (
-							<>
-								<li>
-									<SectionLabel loading={loadingLibrary}>
-										In your library
-									</SectionLabel>
-								</li>
-								{libraryResults
-									.slice(0, RESULT_PREVIEW_LIMIT)
-									.map((result, index) => (
-										<li key={result.series_id}>
-											<ResultItem
-												cover={result.series_cover_url}
-												name={result.series_name}
-												meta={[result.series_year, result.series_publisher]
-													.filter(Boolean)
-													.join(" · ")}
-												href={`/series/${result.series_id}`}
-												active={activeIndex === index}
-												onHover={(event) => hoverResult(event, index)}
-											/>
-										</li>
 									))}
-								{libraryResults.length === SEARCH_RESULT_LIMIT && (
-									<li>
-										<a
-											href={`/search?q=${encodeURIComponent(query.trim())}`}
-											class={RESULT_FOOTER_CLASS}
-										>
-											See all library results
-										</a>
-									</li>
-								)}
-							</>
-						)}
-
-						{!offline && cvResults.length > 0 && (
-							<>
-								<li>
-									<SectionLabel loading={loadingCV}>ComicVine</SectionLabel>
-								</li>
-								{cvResults
-									.slice(0, RESULT_PREVIEW_LIMIT)
-									.map((result, index) => (
-										<li key={result.id}>
-											<ResultItem
-												cover={result.cover_url}
-												name={result.name}
-												meta={[result.start_year, result.publisher]
-													.filter(Boolean)
-													.join(" · ")}
-												href={`/series/${result.id}`}
-												active={activeIndex === cvOffset + index}
-												onHover={(event) =>
-													hoverResult(event, cvOffset + index)
-												}
-											/>
-										</li>
-									))}
-								{cvResults.length === SEARCH_RESULT_LIMIT && (
-									<li>
-										<a
-											href={`/search?q=${encodeURIComponent(query.trim())}`}
-											class={RESULT_FOOTER_CLASS}
-										>
-											See all ComicVine results
-										</a>
-									</li>
-								)}
-							</>
-						)}
-					</ul>
+								</div>
+							);
+						})}
+					</div>
 				)}
 
 				{query.trim() && loading && !hasAnyResults && (
