@@ -43,6 +43,11 @@ const EMPTY_WHEN_FAILED: Record<OnlineSource, string> = {
 };
 
 const RESULT_PREVIEW_LIMIT = 5;
+/** Offline matches are all local, so reveal them in bounded steps on request. */
+const DOWNLOADED_PAGE_SIZE = 20;
+/** The amber footer row under a result section ("See all", "Show more"). */
+const RESULT_FOOTER_CLASS =
+	"flex items-center gap-1.5 border-t border-slate-800 px-4 py-2.5 text-xs font-bold uppercase tracking-widest text-amber-500 transition-colors hover:bg-slate-800/60";
 const SEARCH_DEBOUNCE_MS = 250;
 
 async function readSearchResponse<T>(
@@ -77,13 +82,14 @@ function ResultItem({
 	meta: string;
 	href: string;
 	active: boolean;
-	onHover: () => void;
+	onHover: (event: MouseEvent) => void;
 }) {
 	return (
 		<a
 			href={href}
-			class={`flex items-center gap-3 px-4 py-3 transition-colors sm:py-2.5 ${active ? "bg-slate-800" : "hover:bg-slate-800/60"}`}
-			onMouseEnter={onHover}
+			data-active={active || undefined}
+			class={`flex scroll-mt-14 items-center gap-3 px-4 py-3 transition-colors sm:py-2.5 ${active ? "bg-slate-800" : "hover:bg-slate-800/60"}`}
+			onMouseMove={onHover}
 		>
 			<div class="h-12 w-8 flex-shrink-0 overflow-hidden bg-slate-800 ring-1 ring-white/5 sm:h-11">
 				{cover ? (
@@ -180,13 +186,19 @@ export function SearchBar({
 		() => connectivityRef.current?.isOffline() ?? false,
 	);
 	const [activeIndex, setActiveIndex] = useState(-1);
+	const [downloadedLimit, setDownloadedLimit] = useState(RESULT_PREVIEW_LIMIT);
 
+	const shownDownloaded = useMemo(
+		() => downloadedResults.slice(0, downloadedLimit),
+		[downloadedLimit, downloadedResults],
+	);
 	const visibleResults = useMemo<VisibleResult[]>(
 		() =>
 			offline
-				? downloadedResults
-						.slice(0, RESULT_PREVIEW_LIMIT)
-						.map((result) => ({ type: "downloaded", ...result }))
+				? shownDownloaded.map((result) => ({
+						type: "downloaded" as const,
+						...result,
+					}))
 				: [
 						...libraryResults
 							.slice(0, RESULT_PREVIEW_LIMIT)
@@ -195,8 +207,13 @@ export function SearchBar({
 							.slice(0, RESULT_PREVIEW_LIMIT)
 							.map((result) => ({ type: "cv" as const, ...result })),
 					],
-		[cvResults, downloadedResults, libraryResults, offline],
+		[cvResults, libraryResults, offline, shownDownloaded],
 	);
+	const hiddenDownloaded = offline
+		? downloadedResults.length - shownDownloaded.length
+		: 0;
+	// Only keyboard moves scroll the list; mouse hover must not nudge it.
+	const scrollToActive = useRef(false);
 	const cvOffset = Math.min(libraryResults.length, RESULT_PREVIEW_LIMIT);
 	const loading = loadingLibrary || loadingCV || loadingDownloaded;
 	const hasAnyResults = visibleResults.length > 0;
@@ -233,6 +250,7 @@ export function SearchBar({
 			setError(null);
 			setFailedSources([]);
 			setActiveIndex(-1);
+			setDownloadedLimit(RESULT_PREVIEW_LIMIT);
 			setOffline(connectivityRef.current?.isOffline() ?? false);
 			dialogRef.current?.showModal();
 			requestAnimationFrame(() => inputRef.current?.focus());
@@ -246,6 +264,7 @@ export function SearchBar({
 	useEffect(() => {
 		const trimmedQuery = query.trim();
 		setActiveIndex(-1);
+		setDownloadedLimit(RESULT_PREVIEW_LIMIT);
 		setError(null);
 		setFailedSources([]);
 		if (!trimmedQuery) {
@@ -337,16 +356,50 @@ export function SearchBar({
 		};
 	}, [offline, query]);
 
+	/** Reveals the next offline matches and makes the first new one active. */
+	function showMoreDownloaded() {
+		setDownloadedLimit((limit) => limit + DOWNLOADED_PAGE_SIZE);
+		scrollToActive.current = true;
+		setActiveIndex(shownDownloaded.length);
+	}
+
+	// Browsers fire mouse events when rows move under a still pointer (e.g.
+	// after "Show more"); only a real pointer move may change the selection.
+	const lastPointer = useRef<{ x: number; y: number } | null>(null);
+	function hoverResult(event: MouseEvent, index: number) {
+		// The dialog records each move after its rows see it (bubbling).
+		const last = lastPointer.current;
+		if (last?.x === event.screenX && last.y === event.screenY) return;
+		scrollToActive.current = false;
+		setActiveIndex(index);
+	}
+
+	// Keep the keyboard-selected result visible as the list grows past the fold.
+	useEffect(() => {
+		if (!scrollToActive.current || activeIndex < 0) return;
+		scrollToActive.current = false;
+		dialogRef.current
+			?.querySelector("[data-active]")
+			?.scrollIntoView({ block: "nearest" });
+	}, [activeIndex]);
+
 	function onKeyDown(event: KeyboardEvent) {
 		if (visibleResults.length === 0) return;
 
 		if (event.key === "ArrowDown") {
 			event.preventDefault();
+			// Arrowing past the last shown offline match reveals the next ones.
+			if (activeIndex === visibleResults.length - 1 && hiddenDownloaded > 0) {
+				showMoreDownloaded();
+				return;
+			}
+			scrollToActive.current = true;
 			setActiveIndex((current) =>
 				Math.min(current + 1, visibleResults.length - 1),
 			);
 		} else if (event.key === "ArrowUp") {
 			event.preventDefault();
+			scrollToActive.current = true;
 			setActiveIndex((current) => Math.max(current - 1, 0));
 		} else if (event.key === "Enter" && activeIndex >= 0) {
 			event.preventDefault();
@@ -374,13 +427,16 @@ export function SearchBar({
 			ref={dialogRef}
 			onClick={onDialogClick}
 			onKeyDown={onDialogKeyDown}
+			onMouseMove={(event) => {
+				lastPointer.current = { x: event.screenX, y: event.screenY };
+			}}
 			data-scroll="Dialog"
 			class="m-0 w-full max-w-none border-0 bg-transparent p-0 backdrop:bg-black/70 backdrop:backdrop-blur-sm"
 			style="top: 0; left: 0; height: 100dvh; max-height: 100dvh;"
 			aria-label={offline ? "Search downloaded comics" : "Search series"}
 		>
 			<div class="w-full border-b border-slate-700 bg-slate-900 shadow-2xl shadow-black/60 sm:mx-auto sm:mt-16 sm:max-w-xl sm:border">
-				<div class="flex items-center border-b border-slate-800">
+				<div class="sticky top-0 z-10 flex items-center border-b border-slate-800 bg-slate-900">
 					<span
 						aria-hidden="true"
 						class="ml-4 mr-3 flex-shrink-0"
@@ -431,6 +487,12 @@ export function SearchBar({
 					</p>
 				)}
 
+				<p aria-live="polite" class="sr-only">
+					{shownDownloaded.length > RESULT_PREVIEW_LIMIT
+						? `Showing ${shownDownloaded.length} of ${downloadedResults.length} downloaded comics`
+						: ""}
+				</p>
+
 				{hasAnyResults && (
 					<ul id="search-listbox" aria-label="Search results">
 						{offline && downloadedResults.length > 0 && (
@@ -440,20 +502,34 @@ export function SearchBar({
 										Downloaded comics
 									</SectionLabel>
 								</li>
-								{downloadedResults
-									.slice(0, RESULT_PREVIEW_LIMIT)
-									.map((comic, index) => (
-										<li key={comic.issueId}>
-											<ResultItem
-												cover={comic.coverCacheKey}
-												name={issueLabel(comic)}
-												meta={downloadedIssueMeta(comic)}
-												href={`/comic/${encodeURIComponent(comic.issueId)}/read`}
-												active={activeIndex === index}
-												onHover={() => setActiveIndex(index)}
-											/>
-										</li>
-									))}
+								{shownDownloaded.map((comic, index) => (
+									<li key={comic.issueId}>
+										<ResultItem
+											cover={comic.coverCacheKey}
+											name={issueLabel(comic)}
+											meta={downloadedIssueMeta(comic)}
+											href={`/comic/${encodeURIComponent(comic.issueId)}/read`}
+											active={activeIndex === index}
+											onHover={(event) => hoverResult(event, index)}
+										/>
+									</li>
+								))}
+								{hiddenDownloaded > 0 && (
+									<li>
+										<button
+											type="button"
+											onClick={() => {
+												showMoreDownloaded();
+												inputRef.current?.focus();
+											}}
+											class={`${RESULT_FOOTER_CLASS} w-full text-left`}
+										>
+											Show {Math.min(DOWNLOADED_PAGE_SIZE, hiddenDownloaded)}{" "}
+											more · {shownDownloaded.length} of{" "}
+											{downloadedResults.length}
+										</button>
+									</li>
+								)}
 							</>
 						)}
 
@@ -476,7 +552,7 @@ export function SearchBar({
 													.join(" · ")}
 												href={`/series/${result.series_id}`}
 												active={activeIndex === index}
-												onHover={() => setActiveIndex(index)}
+												onHover={(event) => hoverResult(event, index)}
 											/>
 										</li>
 									))}
@@ -484,7 +560,7 @@ export function SearchBar({
 									<li>
 										<a
 											href={`/search?q=${encodeURIComponent(query.trim())}`}
-											class="flex items-center gap-1.5 border-t border-slate-800 px-4 py-2.5 text-xs font-bold uppercase tracking-widest text-amber-500 transition-colors hover:bg-slate-800/60"
+											class={RESULT_FOOTER_CLASS}
 										>
 											See all library results
 										</a>
@@ -510,7 +586,9 @@ export function SearchBar({
 													.join(" · ")}
 												href={`/series/${result.id}`}
 												active={activeIndex === cvOffset + index}
-												onHover={() => setActiveIndex(cvOffset + index)}
+												onHover={(event) =>
+													hoverResult(event, cvOffset + index)
+												}
 											/>
 										</li>
 									))}
@@ -518,7 +596,7 @@ export function SearchBar({
 									<li>
 										<a
 											href={`/search?q=${encodeURIComponent(query.trim())}`}
-											class="flex items-center gap-1.5 border-t border-slate-800 px-4 py-2.5 text-xs font-bold uppercase tracking-widest text-amber-500 transition-colors hover:bg-slate-800/60"
+											class={RESULT_FOOTER_CLASS}
 										>
 											See all ComicVine results
 										</a>

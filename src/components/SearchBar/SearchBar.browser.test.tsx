@@ -416,4 +416,140 @@ describe("SearchBar", () => {
 			await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
 		});
 	});
+
+	describe("offline matches beyond the preview", () => {
+		function savedIssues(count: number) {
+			return Array.from({ length: count }, (_, index) =>
+				comic(`issue-${index + 1}`, index + 1),
+			);
+		}
+
+		async function searchOffline(count: number) {
+			mockedSearchDownloadedComics.mockResolvedValue(savedIssues(count));
+			const networkFetch = vi.fn();
+			vi.stubGlobal("fetch", networkFetch);
+			await render(<SearchBar connectivity={connectivity(true).source} />);
+			openSearch();
+			const searchbox = page.getByRole("searchbox", {
+				name: "Search downloaded comics",
+			});
+			await searchbox.fill("Saga");
+			await expect
+				.element(page.getByRole("link", { name: /^Saga #1\b/ }))
+				.toBeInTheDocument();
+			return { searchbox, networkFetch };
+		}
+
+		const resultLinks = () => page.getByRole("link", { name: /^Saga #\d+/ });
+		const showMore = () => page.getByRole("button", { name: /^Show \d+ more/ });
+
+		test("shows exactly five matches without a show-more control", async () => {
+			await searchOffline(5);
+
+			expect(resultLinks().elements()).toHaveLength(5);
+			await expect.element(showMore()).not.toBeInTheDocument();
+		});
+
+		test("reveals every saved match in bounded steps without going online", async () => {
+			const { networkFetch } = await searchOffline(37);
+
+			expect(resultLinks().elements()).toHaveLength(5);
+			await expect
+				.element(showMore())
+				.toHaveTextContent("Show 20 more · 5 of 37");
+
+			await showMore().click();
+			await expect
+				.element(page.getByRole("link", { name: /^Saga #25\b/ }))
+				.toBeInTheDocument();
+			expect(resultLinks().elements()).toHaveLength(25);
+			await expect
+				.element(showMore())
+				.toHaveTextContent("Show 12 more · 25 of 37");
+
+			await showMore().click();
+			await expect
+				.element(page.getByRole("link", { name: /^Saga #37\b/ }))
+				.toHaveAttribute("href", "/comic/issue-37/read");
+			expect(resultLinks().elements()).toHaveLength(37);
+			await expect.element(showMore()).not.toBeInTheDocument();
+			expect(networkFetch).not.toHaveBeenCalled();
+		});
+
+		test("arrowing past the fifth match reveals and selects the sixth", async () => {
+			const { searchbox } = await searchOffline(7);
+			await searchbox.click();
+
+			for (let step = 0; step < 6; step++) {
+				await userEvent.keyboard("{ArrowDown}");
+			}
+
+			const sixth = page.getByRole("link", { name: /^Saga #6\b/ });
+			await expect.element(sixth).toHaveClass("bg-slate-800");
+			await expect
+				.element(sixth)
+				.toHaveAttribute("href", "/comic/issue-6/read");
+			expect(resultLinks().elements()).toHaveLength(7);
+			await expect.element(showMore()).not.toBeInTheDocument();
+		});
+
+		test("announces the revealed count and still selects rows on hover", async () => {
+			await searchOffline(30);
+			await showMore().click();
+
+			await expect
+				.element(page.getByText("Showing 25 of 30 downloaded comics"))
+				.toBeInTheDocument();
+			const third = page.getByRole("link", { name: /^Saga #3\b/ });
+			await third.hover();
+			await expect.element(third).toHaveClass("bg-slate-800");
+		});
+
+		test("starts a new query back at the five-match preview", async () => {
+			const { searchbox } = await searchOffline(30);
+			await showMore().click();
+			await expect
+				.element(page.getByRole("link", { name: /^Saga #25\b/ }))
+				.toBeInTheDocument();
+
+			await searchbox.fill("Saga 1");
+
+			await expect
+				.element(page.getByRole("link", { name: /^Saga #25\b/ }))
+				.not.toBeInTheDocument();
+			expect(resultLinks().elements()).toHaveLength(5);
+		});
+	});
+
+	test("keeps the online six-result sentinel for See all", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn((input: RequestInfo | URL) =>
+				Promise.resolve(
+					Response.json(
+						String(input).startsWith("/api/search/comicvine")
+							? []
+							: Array.from({ length: 6 }, (_, index) => ({
+									series_id: String(100 + index),
+									series_name: `Saga ${index + 1}`,
+									series_year: "2012",
+								})),
+					),
+				),
+			),
+		);
+		await render(<SearchBar connectivity={connectivity(false).source} />);
+		openSearch();
+		await page.getByRole("searchbox", { name: "Search series" }).fill("Saga");
+
+		await expect
+			.element(page.getByRole("link", { name: "See all library results" }))
+			.toHaveAttribute("href", "/search?q=Saga");
+		expect(
+			page.getByRole("link", { name: /^Saga \d 2012/ }).elements(),
+		).toHaveLength(5);
+		await expect
+			.element(page.getByRole("button", { name: /^Show \d+ more/ }))
+			.not.toBeInTheDocument();
+	});
 });
