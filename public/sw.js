@@ -392,12 +392,28 @@ async function activateGeneration() {
  */
 async function reclaimRetiredAssets() {
 	let record = await readGenerations();
-	const { installing, waiting } = self.registration ?? {};
-	if (!installing && !waiting && record.pending.length > 0) {
-		const abandoned = record.pending;
-		record = await updateGenerations((latest) => ({ ...latest, pending: [] }));
-		for (const generation of abandoned) {
-			await deleteUnusedGeneration(generation, record);
+	// Only the active worker receives page messages. A logout purge deletes the
+	// record, so re-adopt it or the next upgrade could not retire this build.
+	if (!record.active) {
+		record = await updateGenerations((latest) => ({
+			...latest,
+			active: latest.active ?? CURRENT_GENERATION,
+		}));
+	}
+	const abandoned = withoutCurrent(record.pending);
+	if (abandoned.length > 0 && !hasOtherWorker()) {
+		const isAbandoned = ({ assets }) =>
+			abandoned.some((generation) => generation.assets === assets);
+		// Remove only what was seen as abandoned: a build that registered since
+		// is a live install, and its caches must survive.
+		record = await updateGenerations((latest) => ({
+			...latest,
+			pending: latest.pending.filter((generation) => !isAbandoned(generation)),
+		}));
+		if (!hasOtherWorker()) {
+			for (const generation of abandoned) {
+				await deleteUnusedGeneration(generation, record);
+			}
 		}
 	}
 	if (record.retired.length === 0) return;
@@ -419,6 +435,11 @@ async function reclaimRetiredAssets() {
 		};
 	});
 	await Promise.all(reclaimed.map((name) => caches.delete(name)));
+}
+
+function hasOtherWorker() {
+	const { installing, waiting } = self.registration ?? {};
+	return Boolean(installing || waiting);
 }
 
 function withoutCurrent(generations) {

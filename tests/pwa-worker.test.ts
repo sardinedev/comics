@@ -584,4 +584,23 @@ describe("build upgrades", () => {
 		expect(buckets.has(`${OFFLINE_DOCUMENT_CACHE_PREFIX}build-c`)).toBe(true);
 		await expectDownloadsKept(view.cacheStorage);
 	});
+
+	test("an upgrade after logout and sign-in still retires the running build", async () => {
+		const { buckets, windows } = await installedBuildA();
+		const running = worker({ buildId: "build-a", buckets, windows });
+		// Logout purges every comics-offline-* bucket, including the record.
+		for (const name of [...buckets.keys()])
+			if (name.startsWith("comics-offline-")) buckets.delete(name);
+		// After signing in again, the page warms the running build A.
+		await running.postMessage({ type: "WARM_OFFLINE" }).settled();
+
+		const next = buildB(buckets, windows);
+		await next.dispatch("install");
+		await next.dispatch("activate");
+		const chunk = await next.api.cacheFirstAsset(
+			new Request(`${origin}/_astro/dependency.js`),
+		);
+		expect(chunk.ok).toBe(true);
+		expect(buckets.has(OLD_ASSETS)).toBe(true);
+	});
 });
