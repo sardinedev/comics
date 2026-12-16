@@ -1,3 +1,4 @@
+/** Named entities are case-sensitive, so lookups use the exact name. */
 const ENTITIES: Record<string, string> = {
 	amp: "&",
 	lt: "<",
@@ -20,6 +21,12 @@ const ENTITIES: Record<string, string> = {
 	reg: "®",
 	trade: "™",
 	eacute: "é",
+	Eacute: "É",
+	// Uppercase aliases HTML also accepts for the basics.
+	AMP: "&",
+	LT: "<",
+	GT: ">",
+	QUOT: '"',
 };
 
 /**
@@ -50,7 +57,7 @@ export function htmlToParagraphs(html: string | null | undefined): string[] {
 						? String.fromCodePoint(code)
 						: entity;
 				}
-				return ENTITIES[name.toLowerCase()] ?? entity;
+				return ENTITIES[name] ?? entity;
 			})
 			.split("\n")
 			.map((line) => line.replace(/\s+/g, " ").trim())

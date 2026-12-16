@@ -50,4 +50,10 @@ describe("htmlToParagraphs", () => {
 			),
 		).toEqual(["Marko’s war — part one… “Saga”"]);
 	});
+
+	test("keeps entity names case-sensitive", () => {
+		expect(htmlToParagraphs("&Eacute;lan &eacute;lan &AMP; &Rsquo;")).toEqual([
+			"Élan élan & &Rsquo;",
+		]);
+	});
 });
