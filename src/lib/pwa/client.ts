@@ -16,6 +16,7 @@ const MESSAGE_TIMEOUT_MS = 30_000;
 let registration: ServiceWorkerRegistration | null = null;
 let started = false;
 let warming: Promise<void> | null = null;
+let observingUpdates = false;
 
 interface WorkerReply {
 	ok?: boolean;
@@ -193,6 +194,25 @@ export async function initialisePwa(): Promise<void> {
 	await registerWorker(localStorage.getItem(UPDATE_PENDING_KEY) === "true");
 }
 
+/**
+ * Resolves the registration's active worker, waiting for a first install.
+ * Resolves null when that install fails, where `serviceWorker.ready` would
+ * never settle.
+ */
+function activeWorker(
+	registration: ServiceWorkerRegistration,
+): Promise<ServiceWorker | null> {
+	if (registration.active) return Promise.resolve(registration.active);
+	const pending = registration.installing ?? registration.waiting;
+	if (!pending) return Promise.resolve(null);
+	return new Promise((resolve) => {
+		pending.addEventListener("statechange", () => {
+			if (pending.state === "activated") resolve(pending);
+			else if (pending.state === "redundant") resolve(null);
+		});
+	});
+}
+
 async function registerWorker(
 	updateWasPendingAtLaunch: boolean,
 ): Promise<void> {
@@ -202,12 +222,17 @@ async function registerWorker(
 			updateViaCache: "none",
 		});
 		registration = registered;
-		observeUpdates(
-			registered,
-			updateWasPendingAtLaunch || Boolean(registered.waiting),
-		);
+		if (!observingUpdates) {
+			observingUpdates = true;
+			observeUpdates(
+				registered,
+				updateWasPendingAtLaunch || Boolean(registered.waiting),
+			);
+		}
 
-		await navigator.serviceWorker.ready;
+		if (!(await activeWorker(registered))) {
+			throw new Error("Service worker installation failed");
+		}
 		if (await isShellVerified()) setShellStatus("ready");
 		if (navigator.onLine) await warmOfflineShell();
 	} catch (error) {
@@ -216,9 +241,12 @@ async function registerWorker(
 	}
 }
 
-/** Retries a failed preparation from the header's Retry control. */
+/**
+ * Retries a failed preparation from the header's Retry control. Without an
+ * active worker (registration or first install failed) it registers again.
+ */
 export async function retryOfflinePreparation(): Promise<void> {
-	if (registration) return warmOfflineShell();
+	if (registration && workerFor(registration)) return warmOfflineShell();
 	setShellStatus("preparing");
 	await registerWorker(false);
 }
