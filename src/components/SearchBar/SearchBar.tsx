@@ -436,6 +436,9 @@ export function SearchBar({
 		const abortController = new AbortController();
 		let current = true;
 		const timer = window.setTimeout(async () => {
+			// Arrowing through the old results during the debounce must not carry
+			// a selection over to results it never belonged to.
+			setActiveIndex(-1);
 			if (offline) {
 				setLibraryResults([]);
 				setCvResults([]);
@@ -630,7 +633,7 @@ export function SearchBar({
 						aria-expanded={hasAnyResults}
 						aria-controls={hasAnyResults ? listboxId : undefined}
 						aria-activedescendant={
-							activeIndex >= 0 ? optionId(activeIndex) : undefined
+							options[activeIndex] ? optionId(activeIndex) : undefined
 						}
 						value={query}
 						onInput={(event) =>

@@ -758,6 +758,31 @@ describe("SearchBar", () => {
 				.toHaveAttribute("data-astro-reload");
 		});
 
+		test("drops a selection made on old results while the next search is pending", async () => {
+			mockedSearchDownloadedComics
+				.mockResolvedValueOnce([comic("issue-1", 1)])
+				.mockResolvedValueOnce([]);
+			await render(<SearchBar connectivity={connectivity(true).source} />);
+			openSearch();
+			const combobox = page.getByRole("combobox", {
+				name: "Search downloaded comics",
+			});
+			await combobox.fill("Saga");
+			await expect
+				.element(page.getByRole("option", { name: /^Saga #1\b/ }))
+				.toBeInTheDocument();
+
+			await combobox.fill("Sagax");
+			await press("ArrowDown");
+
+			await expect
+				.element(page.getByText(/No downloaded comics for/))
+				.toBeInTheDocument();
+			expect(combobox.element().hasAttribute("aria-activedescendant")).toBe(
+				false,
+			);
+		});
+
 		test("Escape closes the dialog", async () => {
 			const combobox = await searchOnline();
 			await combobox.click();
