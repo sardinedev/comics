@@ -31,7 +31,9 @@ function fakeWorker(replies: Record<string, Reply>, state = "activated") {
 	return worker;
 }
 
-function registrationWith(fields: Record<string, unknown>) {
+function registrationWith(
+	fields: Record<string, unknown>,
+): Record<string, unknown> {
 	return { addEventListener() {}, waiting: null, ...fields };
 }
 
@@ -121,5 +123,51 @@ describe("PWA client preparation", () => {
 		await retryOfflinePreparation();
 		expect(register).toHaveBeenCalledOnce();
 		expect($offline.get().shellStatus).toBe("ready");
+	});
+});
+
+describe("PWA client updates", () => {
+	let PENDING = "";
+	beforeEach(async () => {
+		({ UPDATE_PENDING_KEY: PENDING } = await import("./client"));
+	});
+	afterEach(() => localStorage.removeItem(PENDING));
+
+	test("a build found mid-session waits for the next launch", async () => {
+		const active = fakeWorker(ready);
+		const updateListeners: Array<() => void> = [];
+		const registration = registrationWith({
+			active,
+			installing: null,
+			addEventListener: (_type: string, listener: () => void) =>
+				updateListeners.push(listener),
+		});
+		register.mockResolvedValueOnce(registration);
+		Object.assign(navigator.serviceWorker, { controller: active });
+		const { initialisePwa } = await load();
+		await initialisePwa();
+
+		const installing = fakeWorker({}, "installing");
+		registration.installing = installing;
+		for (const listener of updateListeners) listener();
+		installing.becomes("installed");
+
+		expect(localStorage.getItem(PENDING)).toBe("true");
+		expect(installing.postMessage).not.toHaveBeenCalled();
+	});
+
+	test("a pending build activates when the app next launches", async () => {
+		localStorage.setItem(PENDING, "true");
+		const waiting = fakeWorker({}, "installed");
+		register.mockResolvedValueOnce(
+			registrationWith({ active: fakeWorker(ready), waiting }),
+		);
+		const { initialisePwa } = await load();
+		await initialisePwa();
+
+		expect(waiting.postMessage).toHaveBeenCalledWith({
+			type: "ACTIVATE_UPDATE",
+		});
+		expect(localStorage.getItem(PENDING)).toBeNull();
 	});
 });

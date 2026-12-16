@@ -97,3 +97,15 @@ Sync output goes to the container's stdout/stderr, so `docker logs <container>` 
 ## CDN
 
 The webapp uses Cloudflare as a CDN to cache static assets.
+
+## Offline app updates
+
+`npm run build` stamps `dist/client/sw.js` with a build id, which is a hash of the path and contents of every file in `dist/client`, icons and manifest included. Rebuilding the same code gives the same id, so the service worker only updates when the shipped client output changes. Each build keeps its own page cache (`comics-offline-pages-<id>`) and asset cache (`comics-offline-assets-<id>`).
+
+After a deploy:
+
+1. **Install.** Browsers fetch the changed worker. The new worker saves the saved-library page, the reader shell and every chunk they need into its own caches. If any of these fail, the install fails and the running build stays in place.
+2. **Waiting.** The new worker waits while the app is open. Nothing reloads mid-read.
+3. **Next launch.** The next time the app is opened, the waiting worker activates and the page reloads once. Pages from the previous build are dropped right away. The previous build's assets stay until every window that was open at activation has closed, so a reader left open in another tab can still load its chunks.
+
+Downloaded archives (`comic-reader-*`), downloaded covers (`comics-offline-covers-v1`) and queued reading progress (IndexedDB) are never touched by an update. Only signing out purges them.

@@ -11,7 +11,8 @@ import {
 	shouldActivateWaitingWorker,
 } from "./lifecycle";
 
-const UPDATE_PENDING_KEY = "comics-pwa:update-pending";
+/** Set when a new build is waiting; the next launch activates it. */
+export const UPDATE_PENDING_KEY = "comics-pwa:update-pending";
 const MESSAGE_TIMEOUT_MS = 30_000;
 let registration: ServiceWorkerRegistration | null = null;
 let started = false;

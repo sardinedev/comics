@@ -1,5 +1,6 @@
 import node from "@astrojs/node";
 import preact from "@astrojs/preact";
+import { serviceWorkerBuildId } from "@lib/pwa/serviceWorkerBuildId";
 import { requiredFonts } from "@lib/requiredFonts";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig, fontProviders } from "astro/config";
@@ -28,7 +29,7 @@ export default defineConfig({
 	],
 
 	output: "server",
-	integrations: [preact(), fonts.integration],
+	integrations: [preact(), fonts.integration, serviceWorkerBuildId()],
 
 	adapter: node({
 		mode: "standalone",
