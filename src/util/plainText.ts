@@ -5,6 +5,21 @@ const ENTITIES: Record<string, string> = {
 	quot: '"',
 	apos: "'",
 	nbsp: " ",
+	ndash: "–",
+	mdash: "—",
+	hellip: "…",
+	lsquo: "‘",
+	rsquo: "’",
+	ldquo: "“",
+	rdquo: "”",
+	laquo: "«",
+	raquo: "»",
+	bull: "•",
+	middot: "·",
+	copy: "©",
+	reg: "®",
+	trade: "™",
+	eacute: "é",
 };
 
 /**
@@ -15,6 +30,8 @@ export function htmlToParagraphs(html: string | null | undefined): string[] {
 	if (!html) return [];
 	return (
 		html
+			// Source line breaks are whitespace; only markup starts a paragraph.
+			.replace(/[\r\n]+/g, " ")
 			.replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
 			.replace(
 				/<\/(p|div|h[1-6]|li|ul|ol|tr|blockquote|figcaption|table)>|<br\s*\/?>/gi,

@@ -36,4 +36,18 @@ describe("htmlToParagraphs", () => {
 		expect(htmlToParagraphs(null)).toEqual([]);
 		expect(htmlToParagraphs("<p> </p>")).toEqual([]);
 	});
+
+	test("treats source line wrapping as a space, not a paragraph", () => {
+		expect(
+			htmlToParagraphs("<p>Alana and\r\nMarko\nrun.</p><p>Next</p>"),
+		).toEqual(["Alana and Marko run.", "Next"]);
+	});
+
+	test("decodes common punctuation entities", () => {
+		expect(
+			htmlToParagraphs(
+				"Marko&rsquo;s war &mdash; part one&hellip; &ldquo;Saga&rdquo;",
+			),
+		).toEqual(["Marko’s war — part one… “Saga”"]);
+	});
 });
