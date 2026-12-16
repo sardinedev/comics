@@ -19,6 +19,7 @@ const SESSION_SECRET = "e2e-journeys-session-secret";
 
 const UPSTREAM_KEYS = [
 	"ELASTIC_URL",
+	"ELASTIC_INDEX",
 	"ELASTIC_API_KEY",
 	"MYLAR_URL",
 	"MYLAR_API_KEY",
@@ -26,31 +27,38 @@ const UPSTREAM_KEYS = [
 ];
 
 /**
- * Astro inlines `.env*` values into the server build, and `env()` prefers them
- * over the runtime overrides below. Refuse a build that embeds any local
- * upstream setting so the journeys can never reach a real service.
+ * Astro inlines build-time env values (e.g. from `.env.local`) into the server
+ * build, and `env()` prefers them over the runtime overrides below. Inspect the
+ * build itself, so the journeys refuse any `dist/` that carries an upstream
+ * setting, whatever `.env` files exist now.
  */
 function assertBuildHasNoUpstreamSettings() {
-	const localValues = readdirSync(repoRoot)
-		.filter((name) => name.startsWith(".env"))
-		.flatMap((name) => readFileSync(`${repoRoot}${name}`, "utf8").split("\n"))
-		.map((line) => line.match(/^\s*(?:export\s+)?([A-Z_]+)\s*=\s*(.*)$/))
-		.filter((match) => match && UPSTREAM_KEYS.includes(match[1]))
-		.map((match) => (match?.[2] ?? "").trim().replace(/^(["'])(.*)\1$/, "$2"))
-		.filter((value) => value.length > 0);
-	if (localValues.length === 0) return;
+	const embeddedValue = new RegExp(
+		`["']?\\b(${UPSTREAM_KEYS.join("|")})\\b["']?\\s*:\\s*["'\`]`,
+	);
 	const serverDir = `${repoRoot}dist/server/`;
-	const embedded = readdirSync(serverDir, { recursive: true })
+	// Only the bundled `src/lib/env.ts` is checked: colocated test files that
+	// mock env() with fake values can also end up in the build.
+	const envModules = readdirSync(serverDir, { recursive: true })
 		.map(String)
 		.filter((file) => file.endsWith(".mjs"))
-		.some((file) => {
-			const source = readFileSync(`${serverDir}${file}`, "utf8");
-			return localValues.some((value) => source.includes(value));
-		});
-	if (embedded) {
+		.map((file) => ({
+			file,
+			source: readFileSync(`${serverDir}${file}`, "utf8"),
+		}))
+		.filter(({ source }) => source.includes("// src/lib/env.ts"));
+	if (envModules.length === 0) {
 		throw new Error(
-			"dist/ embeds upstream settings from a local .env file. Rebuild without them, e.g. `npm run build` from a clean checkout or with the .env files moved aside.",
+			"Could not find src/lib/env.ts in dist/server to verify upstream isolation",
 		);
+	}
+	for (const { file, source } of envModules) {
+		const match = source.match(embeddedValue);
+		if (match) {
+			throw new Error(
+				`dist/server/${file} embeds ${match[1]} from the build environment. Rebuild without app upstream settings (no .env.local values), as CI does.`,
+			);
+		}
 	}
 }
 
