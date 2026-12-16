@@ -43,10 +43,38 @@ function defaultZoomState(): ReaderZoomState {
 const FOCUS_RING =
 	"focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500";
 
+/*
+ * ReaderLayout draws edge to edge (viewport-fit=cover). The reader root
+ * defines each edge's spacing once: the usual 16px or the device's safe-area
+ * inset, whichever is larger. Edge-anchored overlays use these variables.
+ */
+const READER_EDGES =
+	"[--edge-top:max(1rem,env(safe-area-inset-top))] [--edge-bottom:max(1rem,env(safe-area-inset-bottom))] [--edge-left:max(1rem,env(safe-area-inset-left))] [--edge-right:max(1rem,env(safe-area-inset-right))]";
+const EDGE_X = "pl-(--edge-left) pr-(--edge-right)";
+
 const HUD_PAGE_BUTTON = `flex h-10 w-10 items-center justify-center text-white/70 transition-colors hover:text-white focus-visible:text-white aria-disabled:pointer-events-none aria-disabled:text-white/20 ${FOCUS_RING}`;
 
 /** Outcome of the latest progress save, as far as the reader needs to know. */
 type ProgressSaveState = SaveReadingProgressResult["status"] | "unsaved";
+
+function DismissButton({
+	label = "Dismiss",
+	onDismiss,
+}: {
+	label?: string;
+	onDismiss: () => void;
+}) {
+	return (
+		<button
+			type="button"
+			onClick={onDismiss}
+			class={`flex h-10 w-10 shrink-0 items-center justify-center text-white/80 hover:text-white focus-visible:text-white ${FOCUS_RING}`}
+			aria-label={label}
+		>
+			<Icon name="close" />
+		</button>
+	);
+}
 
 /** A dismissible, non-blocking notice shown over the reader. */
 function ReaderNotice({
@@ -72,14 +100,7 @@ function ReaderNotice({
 			</p>
 			<div class="flex shrink-0 items-center">
 				{action}
-				<button
-					type="button"
-					onClick={onDismiss}
-					class={`flex h-10 w-10 shrink-0 items-center justify-center text-white/80 hover:text-white focus-visible:text-white ${FOCUS_RING}`}
-					aria-label="Dismiss"
-				>
-					<Icon name="close" />
-				</button>
+				<DismissButton onDismiss={onDismiss} />
 			</div>
 		</div>
 	);
@@ -111,6 +132,8 @@ export function ComicReader({
 	);
 	const showHomeScreenHint = useSignal(false);
 	const showUI = useSignal(true);
+	/** The final-page panel was dismissed to see the artwork. */
+	const endPanelDismissed = useSignal(false);
 	const supportsFullscreen = useSignal(false);
 	const zoom = useSignal<ReaderZoomState>(defaultZoomState());
 
@@ -143,6 +166,8 @@ export function ComicReader({
 	const suppressClickTimeoutRef = useRef<number | null>(null);
 	/** A pointer press on a reader control is waiting for its click. */
 	const pointerPressRef = useRef(false);
+	/** Set while the reader itself moves focus to the pages. */
+	const movingFocusToPagesRef = useRef(false);
 
 	/** A dismissed notice stays hidden until the save outcome changes. */
 	function setProgressSaveState(state: ProgressSaveState) {
@@ -338,12 +363,21 @@ export function ComicReader({
 		});
 	}
 
+	/** Turning the page also brings back a dismissed final-page panel. */
+	function setCurrentPage(pageIndex: number) {
+		// The panel unmounts when leaving the last page; keep focus in the reader.
+		if (document.activeElement?.closest("[data-reader-end-panel]"))
+			focusPages();
+		currentPage.value = pageIndex;
+		endPanelDismissed.value = false;
+	}
+
 	function goToPage(pageIndex: number) {
 		if (pages.value.length === 0) return;
 		const nextPage = Math.max(0, Math.min(pageIndex, pages.value.length - 1));
 		if (nextPage === currentPage.value) return;
 		clearPendingTap();
-		currentPage.value = nextPage;
+		setCurrentPage(nextPage);
 		resetZoom();
 		window.requestAnimationFrame(() => scrollPageIntoView(nextPage));
 	}
@@ -369,7 +403,7 @@ export function ComicReader({
 
 		if (nearestPage !== currentPage.value) {
 			clearPendingTap();
-			currentPage.value = nearestPage;
+			setCurrentPage(nearestPage);
 		}
 	}
 
@@ -438,7 +472,7 @@ export function ComicReader({
 					0,
 					Math.min(savedStartPage - 1, urls.length - 1),
 				);
-				currentPage.value = startPage;
+				setCurrentPage(startPage);
 				phase.value = "ready";
 				isLoading.value = false;
 				showUI.value = false;
@@ -561,8 +595,31 @@ export function ComicReader({
 		window.location.href = offlineMode ? "/cache" : `/comic/${issueId}`;
 	}
 
+	/** Bringing the controls back also brings back a dismissed final-page panel. */
+	function showControls() {
+		showUI.value = true;
+		endPanelDismissed.value = false;
+	}
+
 	function toggleUI() {
-		showUI.value = !showUI.value;
+		if (showUI.value) showUI.value = false;
+		else showControls();
+	}
+
+	/**
+	 * Moves focus to the pages from inside the reader. That isn't the user
+	 * arriving by keyboard, so it must not reveal the controls.
+	 */
+	function focusPages() {
+		movingFocusToPagesRef.current = true;
+		scrollViewportRef.current?.focus({ preventScroll: true });
+		movingFocusToPagesRef.current = false;
+	}
+
+	/** Hides the final-page panel; focus moves to the pages, not <body>. */
+	function dismissEndPanel() {
+		endPanelDismissed.value = true;
+		focusPages();
 	}
 
 	function handleViewportClick(event: TargetedMouseEvent<HTMLDivElement>) {
@@ -583,10 +640,11 @@ export function ComicReader({
 	 * controls; coming back from a control keeps the user's show/hide choice.
 	 */
 	function handleViewportFocus(event: TargetedFocusEvent<HTMLDivElement>) {
+		if (movingFocusToPagesRef.current) return;
 		const viewport = event.currentTarget;
 		const from = event.relatedTarget;
 		if (from instanceof Node && viewport.parentElement?.contains(from)) return;
-		if (viewport.matches(":focus-visible")) showUI.value = true;
+		if (viewport.matches(":focus-visible")) showControls();
 	}
 
 	function isReaderControl(target: EventTarget | null) {
@@ -613,8 +671,7 @@ export function ComicReader({
 		pointerPressRef.current = false;
 		// Keyboard activation fires a click with detail 0; it keeps focus.
 		if (!pointerPressed || event.detail === 0) return;
-		if (isReaderControl(event.target))
-			scrollViewportRef.current?.focus({ preventScroll: true });
+		if (isReaderControl(event.target)) focusPages();
 	}
 
 	function handlePointerDown(event: TargetedPointerEvent<HTMLDivElement>) {
@@ -766,7 +823,10 @@ export function ComicReader({
 	const currentImageTransform = zoom.value.region
 		? `translate3d(${zoom.value.translateX}px, ${zoom.value.translateY}px, 0) scale(${zoom.value.scale})`
 		: undefined;
-	const nextIssueReadUrl = nextIssue ? `/comic/${nextIssue.id}/read` : null;
+	const showEndPanel =
+		isLastPage.value &&
+		!endPanelDismissed.value &&
+		(!!nextIssue || hasUndownloadedNextIssue);
 	const hudHiddenClass = showUI.value
 		? ""
 		: "opacity-0 has-[:focus-visible]:opacity-100";
@@ -778,7 +838,7 @@ export function ComicReader({
 		// biome-ignore lint/a11y/noStaticElementInteractions: delegated focus handling for the reader's own buttons; it has no action of its own.
 		// biome-ignore lint/a11y/useKeyWithClickEvents: keyboard activation keeps focus on the control by design, so there is no key equivalent.
 		<div
-			class="relative h-dvh w-dvw select-none bg-black"
+			class={`relative h-dvh w-dvw select-none bg-black ${READER_EDGES}`}
 			onMouseDown={holdFocusDuringPointerPress}
 			onClick={returnFocusAfterPointerPress}
 		>
@@ -885,7 +945,7 @@ export function ComicReader({
 				disabled={isFirstPage.value}
 				tabIndex={-1}
 				aria-hidden="true"
-				class="pointer-events-auto absolute left-3 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center text-white/70 opacity-0 transition-opacity hover:text-white disabled:pointer-events-none disabled:opacity-0 [@media(hover:hover)]:flex [@media(hover:hover)]:hover:opacity-100"
+				class="pointer-events-auto absolute left-[calc(var(--edge-left)-0.25rem)] top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center text-white/70 opacity-0 transition-opacity hover:text-white disabled:pointer-events-none disabled:opacity-0 [@media(hover:hover)]:flex [@media(hover:hover)]:hover:opacity-100"
 				aria-label="Previous page"
 			>
 				<Icon name="chevron-left" />
@@ -896,7 +956,7 @@ export function ComicReader({
 				disabled={isAtEnd.value}
 				tabIndex={-1}
 				aria-hidden="true"
-				class="pointer-events-auto absolute right-3 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center text-white/70 opacity-0 transition-opacity hover:text-white disabled:pointer-events-none disabled:opacity-0 [@media(hover:hover)]:flex [@media(hover:hover)]:hover:opacity-100"
+				class="pointer-events-auto absolute right-[calc(var(--edge-right)-0.25rem)] top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center text-white/70 opacity-0 transition-opacity hover:text-white disabled:pointer-events-none disabled:opacity-0 [@media(hover:hover)]:flex [@media(hover:hover)]:hover:opacity-100"
 				aria-label="Next page"
 			>
 				<Icon name="chevron-right" />
@@ -907,9 +967,9 @@ export function ComicReader({
 			 * accessibility tree; while hidden, a bar reappears when it holds focus.
 			 */}
 			<div
-				class={`group pointer-events-none absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-black/80 to-transparent pb-12 pt-4 ${hudHiddenClass}`}
+				class={`group pointer-events-none absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-black/80 to-transparent pb-12 pt-(--edge-top) ${hudHiddenClass}`}
 			>
-				<div class={`flex items-center gap-4 px-4 ${hudControlsClass}`}>
+				<div class={`flex items-center gap-4 ${EDGE_X} ${hudControlsClass}`}>
 					<button
 						type="button"
 						onClick={
@@ -939,74 +999,117 @@ export function ComicReader({
 				</div>
 			</div>
 
-			<div
-				class={`group pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/80 to-transparent pb-4 pt-12 ${hudHiddenClass}`}
-			>
-				<div
-					class={`mx-auto flex items-center justify-center gap-4 px-4 ${hudControlsClass}`}
-				>
-					<button
-						type="button"
-						onClick={goPrev}
-						aria-disabled={isFirstPage.value}
-						class={HUD_PAGE_BUTTON}
-						aria-label="Previous page"
-					>
-						<Icon name="chevron-left" />
-					</button>
-					<p
-						class="min-w-20 text-center text-sm font-semibold tabular-nums text-white/80"
-						aria-live="polite"
-						aria-atomic="true"
-					>
-						{pageLabel}
-					</p>
-					<button
-						type="button"
-						onClick={goNext}
-						aria-disabled={isAtEnd.value}
-						class={HUD_PAGE_BUTTON}
-						aria-label="Next page"
-					>
-						<Icon name="chevron-right" />
-					</button>
-				</div>
-			</div>
-			{nextIssue && nextIssueReadUrl && isLastPage.value && (
-				<div class="pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/90 via-black/70 to-transparent px-4 pb-5 pt-16">
-					<div class="pointer-events-auto mx-auto flex max-w-xl items-center justify-between gap-4 border-t border-slate-700 bg-black/80 px-4 py-3 backdrop-blur-sm">
-						<div class="min-w-0">
-							<p class="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-500">
-								Next issue?
+			{/*
+			 * Bottom stack: the iOS fullscreen hint and the final-page panel sit
+			 * above the page controls (never over them); the panel can be
+			 * dismissed to see the whole page.
+			 */}
+			<div class="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col">
+				{showHomeScreenHint.value && (
+					<div class={`pb-2 ${EDGE_X}`}>
+						<div class="pointer-events-auto rounded-xl bg-slate-900/95 p-4 shadow-xl">
+							<p class="mb-1 text-sm font-semibold text-white">
+								Fullscreen on iOS
 							</p>
-							<p class="truncate text-sm font-semibold text-white">
-								{nextIssue.seriesName} #{nextIssue.issueNumber}
+							<p class="text-sm text-slate-400">
+								Tap <span class="font-medium text-white">Share</span> →{" "}
+								<span class="font-medium text-white">Add to Home Screen</span>{" "}
+								to read without browser chrome.
 							</p>
-							{nextIssue.issueName && (
-								<p class="truncate text-xs text-slate-400">
-									{nextIssue.issueName}
+							<button
+								type="button"
+								onClick={() => {
+									showHomeScreenHint.value = false;
+								}}
+								class={`mt-3 text-xs font-semibold text-amber-500 ${FOCUS_RING}`}
+							>
+								Got it
+							</button>
+						</div>
+					</div>
+				)}
+				{showEndPanel && (
+					<div class={`pb-2 ${EDGE_X}`} data-reader-end-panel="true">
+						<div
+							class={`mx-auto flex max-w-xl items-center justify-between gap-2 border-t border-slate-700 bg-black/80 py-2 pl-4 pr-1 backdrop-blur-sm ${
+								// The unavailable notice stays tap-through, as before; only its
+								// Dismiss button takes pointer input.
+								nextIssue ? "pointer-events-auto" : ""
+							}`}
+						>
+							{nextIssue ? (
+								<>
+									<div class="min-w-0 flex-1">
+										<p class="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-500">
+											Next issue?
+										</p>
+										<p class="truncate text-sm font-semibold text-white">
+											{nextIssue.seriesName} #{nextIssue.issueNumber}
+										</p>
+										{nextIssue.issueName && (
+											<p class="truncate text-xs text-slate-400">
+												{nextIssue.issueName}
+											</p>
+										)}
+									</div>
+									<a
+										href={`/comic/${nextIssue.id}/read`}
+										class={`shrink-0 bg-amber-500 px-4 py-2 text-xs font-bold uppercase tracking-widest text-slate-950 transition-colors hover:bg-amber-400 ${FOCUS_RING}`}
+									>
+										Read next
+									</a>
+								</>
+							) : (
+								<p class="min-w-0 flex-1 py-2 text-center text-sm font-semibold text-white">
+									Next issue isn’t downloaded
 								</p>
 							)}
+							<div class="pointer-events-auto">
+								<DismissButton
+									label={nextIssue ? "Dismiss next issue" : "Dismiss notice"}
+									onDismiss={dismissEndPanel}
+								/>
+							</div>
 						</div>
-						<a
-							href={nextIssueReadUrl}
-							class={`shrink-0 bg-amber-500 px-4 py-2 text-xs font-bold uppercase tracking-widest text-slate-950 transition-colors hover:bg-amber-400 ${FOCUS_RING}`}
+					</div>
+				)}
+				<div
+					class={`group bg-gradient-to-t from-black/80 to-transparent ${showEndPanel || showHomeScreenHint.value ? "pt-2" : "pt-12"} pb-(--edge-bottom) ${hudHiddenClass}`}
+				>
+					<div
+						class={`mx-auto flex items-center justify-center gap-4 ${EDGE_X} ${hudControlsClass}`}
+					>
+						<button
+							type="button"
+							onClick={goPrev}
+							aria-disabled={isFirstPage.value}
+							class={HUD_PAGE_BUTTON}
+							aria-label="Previous page"
 						>
-							Read next
-						</a>
-					</div>
-				</div>
-			)}
-			{hasUndownloadedNextIssue && isLastPage.value && (
-				<div class="pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/90 via-black/70 to-transparent px-4 pb-5 pt-16">
-					<div class="mx-auto max-w-xl border-t border-slate-700 bg-black/80 px-4 py-4 text-center backdrop-blur-sm">
-						<p class="text-sm font-semibold text-white">
-							Next issue isn’t downloaded
+							<Icon name="chevron-left" />
+						</button>
+						<p
+							class="min-w-20 text-center text-sm font-semibold tabular-nums text-white/80"
+							aria-live="polite"
+							aria-atomic="true"
+						>
+							{pageLabel}
 						</p>
+						<button
+							type="button"
+							onClick={goNext}
+							aria-disabled={isAtEnd.value}
+							class={HUD_PAGE_BUTTON}
+							aria-label="Next page"
+						>
+							<Icon name="chevron-right" />
+						</button>
 					</div>
 				</div>
-			)}
-			<div class="pointer-events-none absolute inset-x-0 top-16 z-30 flex flex-col gap-2 px-4">
+			</div>
+			<div
+				class={`pointer-events-none absolute inset-x-0 top-[calc(var(--edge-top)+3rem)] z-30 flex flex-col gap-2 ${EDGE_X}`}
+			>
 				{saveError.value && (
 					<ReaderNotice
 						role="status"
@@ -1048,25 +1151,6 @@ export function ComicReader({
 					</ReaderNotice>
 				)}
 			</div>
-			{showHomeScreenHint.value && (
-				<div class="pointer-events-auto absolute inset-x-4 bottom-16 z-30 rounded-xl bg-slate-900/95 p-4 shadow-xl">
-					<p class="mb-1 text-sm font-semibold text-white">Fullscreen on iOS</p>
-					<p class="text-sm text-slate-400">
-						Tap <span class="font-medium text-white">Share</span> →{" "}
-						<span class="font-medium text-white">Add to Home Screen</span> to
-						read without browser chrome.
-					</p>
-					<button
-						type="button"
-						onClick={() => {
-							showHomeScreenHint.value = false;
-						}}
-						class={`mt-3 text-xs font-semibold text-amber-500 ${FOCUS_RING}`}
-					>
-						Got it
-					</button>
-				</div>
-			)}
 		</div>
 	);
 }
