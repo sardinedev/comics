@@ -112,6 +112,11 @@ describe("runScheduledSync", () => {
 
 		first.finish();
 		await expect(running).resolves.toBe("completed");
+		expect(lines).toContainEqual(
+			expect.stringMatching(
+				/^info \[sync\] mode=full event=completed duration_ms=\d+ stats=\{"issuesUpserted":1\}$/,
+			),
+		);
 		expect(await lockIsFree()).toBe(true);
 	});
 

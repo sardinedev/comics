@@ -88,7 +88,7 @@ Sync output goes to the container's stdout/stderr, so `docker logs <container>` 
 [sync] mode=full event=waiting wait_ms=1800000 holder_pid=812 holder_mode=fast holder_started_at=…
 [sync] mode=fast event=skipped reason=lock-held holder_pid=812 holder_mode=full holder_started_at=…   (stderr)
 [sync] mode=fast event=started pid=812
-[sync] mode=fast event=completed duration_ms=41250 { seriesSeen: …, issuesUpserted: … }
+[sync] mode=fast event=completed duration_ms=41250 stats={"seriesSeen":…,"issuesUpserted":…}
 [sync] mode=fast event=failed duration_ms=1200 MylarRequestError: …   (stderr, exit code 1)
 ```
 

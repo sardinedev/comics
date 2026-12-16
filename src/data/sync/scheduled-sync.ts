@@ -80,9 +80,9 @@ export async function runScheduledSync(
 	logger.info(`${prefix} event=started pid=${process.pid}`);
 	try {
 		const result = await options.run();
+		// One line, so a `grep '\[sync\]'` over the logs keeps the stats.
 		logger.info(
-			`${prefix} event=completed duration_ms=${Date.now() - startedAt}`,
-			result,
+			`${prefix} event=completed duration_ms=${Date.now() - startedAt} stats=${JSON.stringify(result ?? null)}`,
 		);
 		return "completed";
 	} catch (error) {
