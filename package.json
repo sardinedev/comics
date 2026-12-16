@@ -16,6 +16,9 @@
 		"preview": "npx wrangler pages dev ./dist",
 		"test": "vitest run",
 		"test:coverage": "vitest run --coverage",
+		"test:elastic": "vitest run --config vitest.elastic.config.ts",
+		"test:elastic:up": "docker compose -f tests/elastic/docker-compose.yml up -d --wait",
+		"test:elastic:down": "docker compose -f tests/elastic/docker-compose.yml down --volumes",
 		"astro": "astro",
 		"lint": "biome check"
 	},

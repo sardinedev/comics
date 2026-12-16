@@ -42,6 +42,40 @@ The browser project needs Playwright's Chromium. Install it once with
   Add `coverage.thresholds` only from a measured run (round the totals down), and enforce them in
   CI at the same time so the floor is a real gate.
 
+## Elasticsearch contract tests
+
+Most datastore tests mock the Elasticsearch client, so they can't show whether an alias really
+points at the right physical index or whether a query's totals match the documents. A small
+contract suite in `tests/elastic/*.elastic.test.ts` checks that against a real, disposable
+single-node Elasticsearch. It is **opt-in** and never part of `npm test`.
+
+```bash
+npm run test:elastic:up    # start Elasticsearch 8.19 in Docker on 127.0.0.1:9250, wait until healthy
+npm run test:elastic       # run the contract suite (vitest.elastic.config.ts)
+npm run test:elastic:down  # stop it and discard all data
+```
+
+Safety rails live in `tests/elastic/endpoint.ts` and `tests/elastic/setup.ts`:
+
+- Only `ELASTIC_TEST_URL` is read (default `http://127.0.0.1:9250`), never `ELASTIC_URL`.
+  Anything but a credential-free loopback URL is refused before any request.
+- The cluster must report `cluster_name: comics-contract-test`, which only the compose file sets,
+  so a developer's own local cluster is refused too.
+- The app client must end up targeting exactly that endpoint.
+- Each test file creates indices under its own `contract-<time>-<random>-` prefix and deletes only
+  those.
+
+Known defects are pinned by a test that asserts the current symptom and names the issue that fixes
+it (currently #326, `keepOldIndex`). The fix makes that test fail, so it gets turned into the
+regression for the fix.
+
+CI runs the suite in `.github/workflows/elastic-contract.yml`, a separate workflow that is
+triggered only by changes under `src/data/`, `src/lib/`, the suite, or its config. The regular PR
+checks stay independent of Docker and Elasticsearch.
+
+To add a migration regression, put a `*.elastic.test.ts` file in `tests/elastic/`. Create indices
+through `contractIndices().name(...)` and call `cleanup()` in an `afterEach`/`afterAll`.
+
 ## Test discovery
 
 `vitest.config.ts` defines two projects, and each discovered file runs in exactly one of them:
@@ -52,7 +86,8 @@ The browser project needs Playwright's Chromium. Install it once with
 | `browser` | Chromium (headless) | `{src,tests}/**/*.browser.test.{ts,tsx}` |
 
 `*.browser.test.*` files are excluded from the `node` project, so they run only in the browser
-project. The browser project runs the Tailwind Vite plugin, so a browser test can
+project. `*.elastic.test.ts` files are excluded from both and run only with `npm run test:elastic`.
+The browser project runs the Tailwind Vite plugin, so a browser test can
 `import "../../styles/global.css"` (relative to its folder) and assert real computed styles such as
 focus rings, opacity or layout. `ComicReader.browser.test.tsx` does this and uses `page.viewport()` to
 check mobile and desktop sizes. Files outside `src/` and `tests/`, and other extensions (such as a non-browser

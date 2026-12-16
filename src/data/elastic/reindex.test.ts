@@ -87,6 +87,7 @@ describe("elasticReindex", () => {
 			source: { index: "old-index" },
 			dest: { index: expect.stringMatching(/^old-index_\d+$/) },
 			wait_for_completion: true,
+			refresh: true,
 			conflicts: "proceed",
 		});
 		expect(elasticState.count).toHaveBeenCalledTimes(2);
@@ -106,6 +107,7 @@ describe("elasticReindex", () => {
 			source: { index: "old-index" },
 			dest: { index: "old-index_v2" },
 			wait_for_completion: true,
+			refresh: true,
 			conflicts: "proceed",
 		});
 	});

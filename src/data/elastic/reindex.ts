@@ -92,6 +92,8 @@ export async function elasticReindex(
 			source: { index: oldIndex },
 			dest: { index: newIndex },
 			wait_for_completion: true,
+			// Make the copies searchable so the count check below sees them.
+			refresh: true,
 			conflicts: "proceed", // Continue on version conflicts
 		});
 		const docsAttempted = reindexResponse.total ?? 0;

@@ -8,6 +8,7 @@ declare global {
 		readonly PUBLIC_COMICVINE_URL: string;
 		readonly ELASTIC_INDEX: string;
 		readonly ELASTIC_URL: string;
+		readonly ELASTIC_TEST_URL?: string;
 		readonly ELASTIC_API_KEY: string;
 		readonly MYLAR_URL: string;
 		readonly MYLAR_API_KEY: string;

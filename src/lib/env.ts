@@ -10,6 +10,9 @@ const envLoaders = {
 	ELASTIC_INDEX: () =>
 		import.meta.env?.ELASTIC_INDEX ?? process.env.ELASTIC_INDEX,
 	ELASTIC_URL: () => import.meta.env?.ELASTIC_URL ?? process.env.ELASTIC_URL,
+	/** Elasticsearch contract suite only (tests/elastic); never the app's cluster. */
+	ELASTIC_TEST_URL: () =>
+		import.meta.env?.ELASTIC_TEST_URL ?? process.env.ELASTIC_TEST_URL,
 	ELASTIC_API_KEY: () =>
 		import.meta.env?.ELASTIC_API_KEY ?? process.env.ELASTIC_API_KEY,
 	MYLAR_URL: () => import.meta.env?.MYLAR_URL ?? process.env.MYLAR_URL,
