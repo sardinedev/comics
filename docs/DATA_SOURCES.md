@@ -123,6 +123,60 @@ Search, the series list and series details use 24 results per page. The series A
 
 > Note: `src/env.d.ts` declares `ELASTIC_URL` and `ELASTIC_INDEX`, but the current implementation uses hard-coded values. The `ELASTIC_URL` is hard-coded in `src/data/elastic/elastic.ts` and the index name is defined in `src/data/elastic/models/issue.model.ts`. If you want these to be runtime-configurable, wire them through `import.meta.env`.
 
+### Schema migrations (`elasticReindex`)
+
+Breaking mapping changes go through `elasticReindex(name, { mappings, suffix, keepOldIndex })` in
+`src/data/elastic/reindex.ts`. It copies the data into `${name}_${suffix}` and atomically points
+`name` at it as an alias.
+
+- **First migration:** `name` is a physical index. It has to be deleted for the alias to take its
+  name. With `keepOldIndex: true` it is first write-blocked and cloned to `${name}_old_${suffix}`. That
+  clone is a physical, read-only index, so the old data survives the swap.
+- **Later migrations:** `name` is already an alias to one physical index. That index is copied from
+  directly. With `keepOldIndex: true` it is kept and also gets the alias `${name}_old_${suffix}`.
+  Unlike a clone backup it stays writable, so don't point writers at it. Without it, the swap
+  deletes it. An alias that points to several indices is refused.
+- To restore from a clone backup, remove its write block first
+  (`PUT ${name}_old_${suffix}/_settings {"index.blocks.write": false}`).
+
+**One migration at a time (migration lock)**
+
+Each run first creates the document `comics_migration_locks/_doc/<name>` with `op_type: create`.
+The document records `started_at`, `suffix` and `keep_old_index`. Elasticsearch creates it
+atomically, so a second migration of the same name fails before touching any index. That closes
+every overlap race between runs, for example one run deleting another's backup or leaving the
+public alias on two indices. The lock is released when the run finishes, whether it succeeded or
+failed.
+
+If a run crashed, the lock stays behind and later runs report that a migration is in progress
+or that a stale lock was left:
+
+1. Confirm that no migration is running.
+2. Inspect the lock: `GET comics_migration_locks/_doc/<name>`. `started_at` and `suffix` identify
+   the run.
+3. Check that run's leftovers: `${name}_${suffix}`, `${name}_old_${suffix}`, and any write block on
+   `name`.
+4. Remove the lock: `DELETE comics_migration_locks/_doc/<name>`.
+
+The lock only serializes migrations. It does not stop the app or sync jobs from writing, so the
+quiescence rules below still apply.
+
+**Write quiescence and catch-up (required)**
+
+The copy is a point-in-time snapshot. Writes made to `name` after the copy starts and before the
+swap land only in the old index. Documents that change during the copy are skipped as version
+conflicts. Matching document counts do **not** prove that concurrent updates were preserved, because
+an update doesn't change the count.
+
+1. Stop every writer for the whole migration: the app (reading progress via
+   `/api/comic/[id]/progress`) and any scheduled Mylar sync.
+2. Run the migration.
+3. Re-run the Mylar sync to catch up library data. Reading progress is not in Mylar, so progress
+   written during the migration window is lost unless writers were stopped. With `keepOldIndex`, it
+   can be recovered by hand from the backup.
+
+Only validate migrations against a disposable Elasticsearch, never the live library.
+
 ## Keeping this doc accurate over time
 
 When code moves, the most reliable way to re-ground this document is to start from `src/data/` (clients) and `src/util/` (utilities) and follow imports.
