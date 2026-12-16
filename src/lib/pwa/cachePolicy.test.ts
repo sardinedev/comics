@@ -6,7 +6,11 @@ interface CachePolicy {
 	READER_SHELL_PATH: string;
 	ESSENTIAL_PAGES: string[];
 	OPTIONAL_PAGES: string[];
-	extractStaticAssetUrls(html: string, baseUrl: URL): string[];
+	extractStaticAssetUrls(
+		source: string,
+		baseUrl: URL,
+		contentType?: string,
+	): string[];
 	getDocumentFallbackPath(pathname: string): string;
 	isComicReaderPath(pathname: string): boolean;
 	isCacheableDocumentResponse(url: URL, response: Response): boolean;
@@ -167,10 +171,27 @@ describe("service-worker document policy", () => {
 			policy.extractStaticAssetUrls(
 				source,
 				new URL("https://comics.example/_astro/page.js"),
+				"text/javascript",
 			),
 		).toEqual([
 			"https://comics.example/_astro/database.js",
 			"https://comics.example/_astro/reader.js",
 		]);
+	});
+
+	it("only follows module imports inside scripts", () => {
+		// Minified bundles (e.g. ClientRouter's) build selectors like these.
+		const source =
+			'n.head.querySelector(`link[rel=stylesheet][href="$' +
+			'{t}"]`);' +
+			"new URL(e.src,location.href);" +
+			'import("./chunk.js");';
+		expect(
+			policy.extractStaticAssetUrls(
+				source,
+				new URL("https://comics.example/_astro/router.js"),
+				"text/javascript; charset=utf-8",
+			),
+		).toEqual(["https://comics.example/_astro/chunk.js"]);
 	});
 });

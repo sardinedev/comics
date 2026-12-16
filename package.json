@@ -15,6 +15,7 @@
 		"sync": "node --env-file=.env.local --import tsx/esm src/data/sync/sync-mylar-to-elastic.ts",
 		"preview": "npx wrangler pages dev ./dist",
 		"test": "vitest run",
+		"test:e2e": "vitest run --config vitest.e2e.config.ts",
 		"test:coverage": "vitest run --coverage",
 		"test:elastic": "vitest run --config vitest.elastic.config.ts",
 		"test:elastic:up": "docker compose -f tests/elastic/docker-compose.yml up -d --wait",

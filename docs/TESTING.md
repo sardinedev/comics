@@ -76,6 +76,41 @@ checks stay independent of Docker and Elasticsearch.
 To add a migration regression, put a `*.elastic.test.ts` file in `tests/elastic/`. Create indices
 through `contractIndices().name(...)` and call `cleanup()` in an `afterEach`/`afterAll`.
 
+## Browser journeys
+
+`npm run test:e2e` runs a few end-to-end smoke journeys (`tests/e2e/*.e2e.ts`) against the
+**production build**. It uses its own config (`vitest.e2e.config.ts`), so `npm test` never runs it.
+CI runs it after the production build in the "Type check and build" job.
+
+```bash
+npm run build
+npx playwright install chromium webkit   # once
+npm run test:e2e
+```
+
+- **What they cover**:
+  - Homepage controls still work after a ClientRouter navigation away and back.
+  - In Chromium and WebKit, a downloaded comic is opened, resumes at the server's page, and its
+    progress is saved. It is then reloaded offline through the registered service worker, from
+    real Cache Storage and IndexedDB, and resumes at the page read offline. That progress syncs
+    once the browser is back online.
+- **Isolation**:
+  - `tests/e2e/upstreams.ts` starts in-memory Elasticsearch and Mylar fakes on ephemeral ports.
+    Mylar serves a generated CBZ.
+  - The app server's Elasticsearch and Mylar URLs point at those fakes.
+  - The app server is started with `node --import tests/e2e/isolate-upstreams.mjs`. That preload
+    answers Comic Vine with an empty result and refuses, and logs, any other non-local `fetch`. It
+    only guards `fetch`; clients that open their own sockets, like the Elasticsearch transport,
+    stay isolated only because their URLs point at the fakes.
+  - Astro inlines `.env*` values into the server build, and those take precedence over the
+    runtime overrides. The suite therefore checks the bundled `src/lib/env.ts` in `dist/server` and
+    refuses to start if any upstream setting is embedded. Build without them, as CI does.
+  - The suite fails if a fake receives a request it doesn't handle, or if anything was blocked.
+- **Cleanup**: each journey closes its own browser context. The suite stops the browsers, the app
+  server and the fakes in `afterAll`.
+- **WebKit**: runs the same reader journey as Chromium. A WebKit-only failure fails the suite; nothing is skipped.
+- Keep this suite small. Component and policy logic belongs in the unit and browser projects.
+
 ## Test discovery
 
 `vitest.config.ts` defines two projects, and each discovered file runs in exactly one of them:
