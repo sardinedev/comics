@@ -1,13 +1,14 @@
 import {
 	afterAll,
 	afterEach,
+	beforeAll,
 	beforeEach,
 	describe,
 	expect,
 	test,
 	vi,
 } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-preact";
 import "../../styles/global.css";
 import { DOUBLE_TAP_MAX_DELAY_MS } from "./comicReader.gestures";
@@ -190,6 +191,70 @@ async function tabUntil(
 	}
 	throw new Error("Tab never reached the expected control");
 }
+
+type SafeAreaInsets = {
+	top: number;
+	bottom: number;
+	left: number;
+	right: number;
+};
+
+/** Simulates a device's env(safe-area-inset-*) values (notch, home bar). */
+async function setSafeAreaInsets(insets: SafeAreaInsets) {
+	// Chromium-only CDP command; Playwright's protocol types predate it.
+	await (
+		cdp() as unknown as {
+			send(method: string, params: object): Promise<unknown>;
+		}
+	).send("Emulation.setSafeAreaInsetsOverride", { insets });
+}
+
+/** The HUD control (not the hover-only edge arrow) with this label. */
+function getHudControl(label: string): HTMLElement {
+	const control = document.querySelector<HTMLElement>(
+		`[aria-label="${label}"]:not([aria-hidden])`,
+	);
+	if (!control) throw new Error(`${label} was not rendered`);
+	return control;
+}
+
+function elementAtCentre(rect: DOMRect): Element | null {
+	return document.elementFromPoint(
+		rect.left + rect.width / 2,
+		rect.top + rect.height / 2,
+	);
+}
+
+/** True when a click at the element's centre would land on it. */
+function isHittable(element: Element): boolean {
+	const hit = elementAtCentre(element.getBoundingClientRect());
+	return !!hit && element.contains(hit);
+}
+
+function getEndPanel(): HTMLElement | null {
+	return document.querySelector<HTMLElement>("[data-reader-end-panel]");
+}
+
+function requireEndPanel(): HTMLElement {
+	const panel = getEndPanel();
+	if (!panel) throw new Error("End panel was not rendered");
+	return panel;
+}
+
+/** Sizes the reader's rendered behaviour is checked at. */
+const VIEWPORTS = [
+	["mobile", 390, 844],
+	["desktop", 1280, 800],
+] as const;
+/** Vitest's default browser viewport, restored after a size matrix. */
+const DEFAULT_VIEWPORT = [414, 896] as const;
+
+const NEXT_ISSUE = {
+	id: "next-issue",
+	seriesName: "Sardine Squad",
+	issueNumber: 4,
+	issueName: "The Briny Bit",
+};
 
 /** Opacity of an element as painted, including its ancestors' opacity. */
 function paintedOpacity(element: Element): number {
@@ -553,16 +618,13 @@ describe("ComicReader", () => {
 		});
 	});
 
-	describe.each([
-		["mobile", 390, 844],
-		["desktop", 1280, 800],
-	])("keyboard access (%s)", (_size, width, height) => {
-		beforeEach(async () => {
+	describe.each(VIEWPORTS)("keyboard access (%s)", (_size, width, height) => {
+		beforeAll(async () => {
 			await page.viewport(width, height);
 		});
 		afterAll(async () => {
 			// Vitest's default viewport, so later suites render as before.
-			await page.viewport(414, 896);
+			await page.viewport(...DEFAULT_VIEWPORT);
 		});
 
 		test("Tab reveals the controls with a visible focus frame and reaches Close reader", async () => {
@@ -868,6 +930,297 @@ describe("ComicReader", () => {
 		});
 	});
 
+	describe.each(VIEWPORTS)("overlay geometry (%s)", (_size, width, height) => {
+		beforeAll(async () => {
+			await page.viewport(width, height);
+		});
+		afterEach(async () => {
+			await setSafeAreaInsets({ top: 0, bottom: 0, left: 0, right: 0 });
+		});
+		afterAll(async () => {
+			await page.viewport(...DEFAULT_VIEWPORT);
+		});
+
+		test("controls and notices stay clear of the device safe areas", async () => {
+			setupHappyPath(3);
+			mockedSaveReadingProgress.mockImplementation(async (input) => ({
+				status: "saved-online",
+				progress: {
+					...input,
+					updatedAt: "2026-08-16T10:00:00.000Z",
+					syncStatus: "synced",
+				},
+			}));
+			const insets = { top: 47, bottom: 34, left: 44, right: 44 };
+			await setSafeAreaInsets(insets);
+
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={2} />);
+			await expect
+				.element(page.getByRole("img", { name: "Page 2" }))
+				.toBeInTheDocument();
+			await mouseTapReaderAt(window.innerWidth / 2, 300);
+			await expectControlShown("Close reader", true);
+
+			const close = getHudControl("Close reader").getBoundingClientRect();
+			const fullscreen =
+				getHudControl("Enter fullscreen").getBoundingClientRect();
+			expect(close.top).toBeGreaterThanOrEqual(insets.top);
+			expect(close.right).toBeLessThanOrEqual(window.innerWidth - insets.right);
+			expect(fullscreen.top).toBeGreaterThanOrEqual(insets.top);
+			expect(fullscreen.left).toBeGreaterThanOrEqual(insets.left);
+
+			for (const label of ["Previous page", "Next page"]) {
+				const rect = getHudControl(label).getBoundingClientRect();
+				expect(rect.bottom).toBeLessThanOrEqual(
+					window.innerHeight - insets.bottom,
+				);
+				expect(isHittable(getHudControl(label))).toBe(true);
+			}
+
+			const notice = page.getByRole("status").element().getBoundingClientRect();
+			expect(notice.top).toBeGreaterThanOrEqual(close.bottom);
+			expect(notice.left).toBeGreaterThanOrEqual(insets.left);
+			expect(isHittable(getHudControl("Close reader"))).toBe(true);
+		});
+
+		test("keeps today's spacing when the device has no safe areas", async () => {
+			setupHappyPath(3);
+
+			await render(<ComicReader issueId={ISSUE_ID} initialPage={2} />);
+			await expect
+				.element(page.getByRole("img", { name: "Page 2" }))
+				.toBeInTheDocument();
+			await mouseTapReaderAt(window.innerWidth / 2, 300);
+			await expectControlShown("Close reader", true);
+
+			// 16px edge padding, as before.
+			const close = getHudControl("Close reader").getBoundingClientRect();
+			expect(close.top).toBe(16);
+			expect(window.innerWidth - close.right).toBe(16);
+			const next = getHudControl("Next page").getBoundingClientRect();
+			expect(window.innerHeight - next.bottom).toBe(16);
+		});
+
+		test.each([
+			["read-next", "Dismiss next issue", { nextIssue: NEXT_ISSUE }],
+			[
+				"unavailable-next",
+				"Dismiss notice",
+				{ hasUndownloadedNextIssue: true },
+			],
+		] as const)(
+			"the %s panel leaves page and close controls reachable",
+			async (_state, dismissLabel, props) => {
+				setupHappyPath(2);
+				await setSafeAreaInsets({ top: 47, bottom: 34, left: 0, right: 0 });
+
+				await render(
+					<ComicReader issueId={ISSUE_ID} initialPage={2} {...props} />,
+				);
+				await expect
+					.element(page.getByRole("img", { name: "Page 2" }))
+					.toBeInTheDocument();
+				await vi.waitFor(() => expect(getEndPanel()).not.toBeNull());
+				await mouseTapReaderAt(window.innerWidth / 2, 300);
+				await expectControlShown("Previous page", true);
+
+				const panel = requireEndPanel().getBoundingClientRect();
+				const previous = getHudControl("Previous page");
+				// The panel sits above the page controls rather than over them.
+				expect(panel.bottom).toBeLessThanOrEqual(
+					previous.getBoundingClientRect().top,
+				);
+				expect(panel.bottom).toBeLessThanOrEqual(window.innerHeight - 34);
+				for (const label of ["Previous page", "Close reader"]) {
+					expect(isHittable(getHudControl(label))).toBe(true);
+				}
+				// Next is inert on the last page (aria-disabled), so check the row's
+				// page counter beside it is uncovered instead.
+				expect(isHittable(page.getByText("2 / 2").element())).toBe(true);
+				expect(
+					isHittable(
+						page.getByRole("button", { name: dismissLabel }).element(),
+					),
+				).toBe(true);
+
+				// Previous still navigates from the final page.
+				await page.getByRole("button", { name: "Previous page" }).click();
+				await expect
+					.element(page.getByRole("img", { name: "Page 1" }))
+					.toHaveAttribute("data-current-page", "true");
+				await vi.waitFor(() => expect(getEndPanel()).toBeNull());
+			},
+		);
+	});
+
+	describe("final-page panel", () => {
+		test("can be dismissed to see the whole page", async () => {
+			setupHappyPath(2);
+
+			await render(
+				<ComicReader
+					issueId={ISSUE_ID}
+					initialPage={2}
+					nextIssue={NEXT_ISSUE}
+				/>,
+			);
+			await expect
+				.element(page.getByRole("link", { name: "Read next" }))
+				.toBeInTheDocument();
+			const panelBox = requireEndPanel().getBoundingClientRect();
+
+			await page.getByRole("button", { name: "Dismiss next issue" }).click();
+
+			await vi.waitFor(() => expect(getEndPanel()).toBeNull());
+			// Nothing but the page is left where the panel was.
+			expect(getReaderViewport().contains(elementAtCentre(panelBox))).toBe(
+				true,
+			);
+			await expect.element(getReaderViewport()).toHaveFocus();
+
+			// Bringing the controls back brings the panel back too.
+			await mouseTapReaderAt(window.innerWidth / 2, 300);
+			await vi.waitFor(() => expect(getEndPanel()).not.toBeNull());
+		});
+		test("returns after leaving and coming back to the last page", async () => {
+			setupHappyPath(2);
+
+			await render(
+				<ComicReader
+					issueId={ISSUE_ID}
+					initialPage={2}
+					nextIssue={NEXT_ISSUE}
+				/>,
+			);
+			await expect
+				.element(page.getByRole("link", { name: "Read next" }))
+				.toBeInTheDocument();
+			await page.getByRole("button", { name: "Dismiss next issue" }).click();
+			await vi.waitFor(() => expect(getEndPanel()).toBeNull());
+
+			await userEvent.keyboard("{ArrowLeft}");
+			await expect
+				.element(page.getByRole("img", { name: "Page 1" }))
+				.toHaveAttribute("data-current-page", "true");
+			await userEvent.keyboard("{ArrowRight}");
+
+			await expect
+				.element(page.getByRole("link", { name: "Read next" }))
+				.toBeInTheDocument();
+		});
+
+		test("the iOS fullscreen hint stacks above it instead of covering it", async () => {
+			setupHappyPath(2);
+			Object.defineProperty(document.documentElement, "requestFullscreen", {
+				configurable: true,
+				value: undefined,
+			});
+
+			try {
+				await render(
+					<ComicReader
+						issueId={ISSUE_ID}
+						initialPage={2}
+						nextIssue={NEXT_ISSUE}
+					/>,
+				);
+				await expect
+					.element(page.getByRole("link", { name: "Read next" }))
+					.toBeInTheDocument();
+				await mouseTapReaderAt(window.innerWidth / 2, 300);
+				await page.getByRole("button", { name: "Enter fullscreen" }).click();
+
+				const gotIt = page.getByRole("button", { name: "Got it" });
+				await expect.element(gotIt).toBeInTheDocument();
+				expect(
+					gotIt.element().getBoundingClientRect().bottom,
+				).toBeLessThanOrEqual(requireEndPanel().getBoundingClientRect().top);
+				expect(
+					isHittable(
+						page.getByRole("button", { name: "Dismiss next issue" }).element(),
+					),
+				).toBe(true);
+				expect(isHittable(getHudControl("Previous page"))).toBe(true);
+			} finally {
+				Reflect.deleteProperty(document.documentElement, "requestFullscreen");
+			}
+		});
+
+		test("keyboard dismissal hands focus to the pages", async () => {
+			setupHappyPath(1);
+
+			await render(
+				<ComicReader
+					issueId={ISSUE_ID}
+					initialPage={1}
+					hasUndownloadedNextIssue={true}
+				/>,
+			);
+			await expect
+				.element(page.getByText("Next issue isn’t downloaded"))
+				.toBeInTheDocument();
+
+			await tabUntil(
+				(element) => element.getAttribute("aria-label") === "Dismiss notice",
+			);
+			await userEvent.keyboard("{Enter}");
+
+			await expect
+				.element(page.getByText("Next issue isn’t downloaded"))
+				.not.toBeInTheDocument();
+			await expect.element(getReaderViewport()).toHaveFocus();
+		});
+
+		test("turning the page from a focused panel control keeps focus in the reader", async () => {
+			setupHappyPath(2);
+
+			await render(
+				<ComicReader
+					issueId={ISSUE_ID}
+					initialPage={2}
+					nextIssue={NEXT_ISSUE}
+				/>,
+			);
+			await expect
+				.element(page.getByRole("link", { name: "Read next" }))
+				.toBeInTheDocument();
+			await tabUntil(
+				(element) =>
+					element.getAttribute("aria-label") === "Dismiss next issue",
+			);
+
+			await userEvent.keyboard("{ArrowLeft}");
+
+			await expect
+				.element(page.getByRole("img", { name: "Page 1" }))
+				.toHaveAttribute("data-current-page", "true");
+			await vi.waitFor(() => expect(getEndPanel()).toBeNull());
+			await expect.element(getReaderViewport()).toHaveFocus();
+		});
+
+		test("the unavailable notice lets taps through to the page", async () => {
+			setupHappyPath(1);
+
+			await render(
+				<ComicReader
+					issueId={ISSUE_ID}
+					initialPage={1}
+					hasUndownloadedNextIssue={true}
+				/>,
+			);
+			const notice = page.getByText("Next issue isn’t downloaded");
+			await expect.element(notice).toBeInTheDocument();
+
+			const hit = elementAtCentre(notice.element().getBoundingClientRect());
+			expect(getReaderViewport().contains(hit)).toBe(true);
+			expect(
+				isHittable(
+					page.getByRole("button", { name: "Dismiss notice" }).element(),
+				),
+			).toBe(true);
+		});
+	});
+
 	describe("next issue CTA", () => {
 		test("shows a read-next action on the final page when a downloaded next issue is provided", async () => {
 			setupHappyPath(2);
@@ -876,12 +1229,7 @@ describe("ComicReader", () => {
 				<ComicReader
 					issueId={ISSUE_ID}
 					initialPage={1}
-					nextIssue={{
-						id: "next-issue",
-						seriesName: "Sardine Squad",
-						issueNumber: 4,
-						issueName: "The Briny Bit",
-					}}
+					nextIssue={NEXT_ISSUE}
 				/>,
 			);
 			await expect
