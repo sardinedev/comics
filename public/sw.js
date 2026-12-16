@@ -237,7 +237,11 @@ async function isOfflineShellReady() {
 		const contentType = response.headers.get("content-type") || "";
 		if (/javascript|text\/css|text\/html/.test(contentType)) {
 			queue.push(
-				...extractStaticAssetUrls(await response.text(), new URL(url)),
+				...extractStaticAssetUrls(
+					await response.text(),
+					new URL(url),
+					contentType,
+				),
 			);
 		}
 	}
@@ -292,6 +296,7 @@ async function cacheShellAssets(initialUrls) {
 			for (const dependency of extractStaticAssetUrls(
 				source,
 				new URL(assetUrl),
+				contentType,
 			)) {
 				if (!visited.has(dependency)) queue.push(dependency);
 			}

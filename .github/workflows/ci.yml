@@ -68,3 +68,29 @@ jobs:
       # fonts.googleapis.com and fonts.gstatic.com: the build fails if a configured font can't be fetched.
       - name: Build
         run: npm run build
+
+      - name: Get Playwright version
+        id: playwright-version
+        run: echo "version=$(node -p
+          "require('./package-lock.json').packages['node_modules/playwright'].version")"
+          >> "$GITHUB_OUTPUT"
+
+      # Separate key from the unit-test job: this cache holds WebKit too.
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-journeys-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+
+      - name: Install Playwright Chromium and WebKit
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium-headless-shell webkit
+
+      - name: Install Playwright system deps
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium-headless-shell webkit
+
+      # Runs the production build just made; every upstream is a local fake.
+      - name: Run browser journeys
+        run: npm run test:e2e

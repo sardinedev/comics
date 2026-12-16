@@ -96,16 +96,31 @@
 		);
 	}
 
-	function extractStaticAssetUrls(html, baseUrl) {
-		const urls = new Set();
-		const patterns = [
+	const ASSET_URL_PATTERNS = {
+		attribute:
 			/(?:src|href|component-url|renderer-url)\s*=\s*["']([^"'#]+)["']/gi,
-			/url\(\s*["']?([^"')#]+)["']?\s*\)/gi,
-			/(?:from\s*|import\s*\(\s*|import\s*)["']([^"'#]+)["']/gi,
-		];
+		cssUrl: /url\(\s*["']?([^"')#]+)["']?\s*\)/gi,
+		moduleImport: /(?:from\s*|import\s*\(\s*|import\s*)["']([^"'#]+)["']/gi,
+	};
+
+	/**
+	 * Same-origin static assets referenced by a document, stylesheet or script.
+	 * Scripts are only searched for module imports: minified code is full of
+	 * look-alikes such as `[href="${t}"]` or `new URL(e.src,location.href)`.
+	 */
+	function extractStaticAssetUrls(source, baseUrl, contentType = "text/html") {
+		const urls = new Set();
+		const { attribute, cssUrl, moduleImport } = ASSET_URL_PATTERNS;
+		const patterns = contentType.includes("javascript")
+			? [moduleImport]
+			: contentType.includes("text/css")
+				? [cssUrl, moduleImport]
+				: [attribute, cssUrl, moduleImport];
 
 		for (const pattern of patterns) {
-			for (const match of html.matchAll(pattern)) {
+			for (const match of source.matchAll(pattern)) {
+				// Template placeholders are built at runtime, not files to cache.
+				if (match[1].includes("${")) continue;
 				try {
 					const url = new URL(match[1], baseUrl);
 					if (url.origin === baseUrl.origin && isStaticAssetUrl(url)) {
