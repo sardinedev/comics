@@ -82,10 +82,15 @@ describe("popover focus", () => {
 	});
 
 	test("clicking outside dismisses the panel", async () => {
+		// A separate target: clicking the body near its corner would hit the trigger
+		// and close the panel by toggling rather than by light dismiss.
+		const outside = document.createElement("p");
+		outside.textContent = "Outside";
+		document.body.prepend(outside);
 		const { trigger, popover } = mount("filter");
 		await userEvent.click(trigger);
 
-		await userEvent.click(document.body, { position: { x: 5, y: 5 } });
+		await userEvent.click(outside);
 
 		expect(isOpen(popover)).toBe(false);
 	});
