@@ -28,6 +28,7 @@ function configuredWeights(): Record<string, number[]> {
 // (400, 700, 900) may be used; others (e.g. font-semibold/600) would be
 // matched to a neighbouring face or synthesised.
 const allowed: Record<string, number> = {
+	"font-extrabold": 800,
 	"font-normal": 400,
 	"font-bold": 700,
 	"font-black": 900,
@@ -36,7 +37,7 @@ const allowed: Record<string, number> = {
 describe("font weights", () => {
 	const weights = configuredWeights();
 
-	test("loads the faces DESIGN.md requests (Newsreader 900 -> 800, its heaviest)", () => {
+	test("loads the faces DESIGN.md requests", () => {
 		expect(weights).toEqual({
 			Newsreader: [700, 800],
 			Inter: [400, 700, 900],
@@ -56,7 +57,28 @@ describe("font weights", () => {
 			}
 		}
 		expect(unsupported).toEqual([]);
-		// Every weight in use has an Inter face (headings use Newsreader's 700/800).
-		for (const weight of used) expect(weights.Inter).toContain(weight);
+		// Every Inter weight in use has a loaded face (800 is Newsreader-only).
+		for (const weight of used) {
+			if (weight !== 800) expect(weights.Inter).toContain(weight);
+		}
+	});
+
+	test("Newsreader headings never request a weight that is not loaded", () => {
+		// Headings (h1-h6) and PageHeading render in Newsreader: 900 has no face.
+		const offenders: string[] = [];
+		for (const file of sourceFiles(join(root, "src"))) {
+			const text = readFileSync(file, "utf8");
+			for (const tag of text.matchAll(/<h[1-6]\b[^>]*>/g)) {
+				if (tag[0].includes("font-black")) offenders.push(`${file}: ${tag[0]}`);
+			}
+		}
+		const pageHeading = readFileSync(
+			join(root, "src/components/PageHeading.astro"),
+			"utf8",
+		);
+		if (pageHeading.includes("font-black")) offenders.push("PageHeading.astro");
+		expect(offenders).toEqual([]);
+		for (const weight of [700, 800])
+			expect(weights.Newsreader).toContain(weight);
 	});
 });

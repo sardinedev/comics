@@ -16,8 +16,7 @@ export default defineConfig({
 			provider: fonts.track(fontProviders.google()),
 			name: "Newsreader",
 			cssVariable: "--font-newsreader",
-			// Headings request 900 but Newsreader tops out at 800 (Google Fonts), so 800 is
-			// the face font-black resolves to. 700 = headline-md.
+			// 800 = display/headline-lg (font-extrabold), 700 = headline-md and default headings.
 			weights: [700, 800],
 			styles: ["normal"],
 		},

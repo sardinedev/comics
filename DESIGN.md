@@ -33,19 +33,19 @@ typography:
 display-hero:
 fontFamily: Newsreader
 fontSize: 72px
-fontWeight: 900
+fontWeight: 800
 lineHeight: 0.95
 letterSpacing: -0.025em
 display-page:
 fontFamily: Newsreader
 fontSize: 48px
-fontWeight: 900
+fontWeight: 800
 lineHeight: 1.1
 letterSpacing: -0.025em
 headline-lg:
 fontFamily: Newsreader
 fontSize: 36px
-fontWeight: 900
+fontWeight: 800
 lineHeight: 1.15
 letterSpacing: -0.025em
 headline-md:
@@ -364,7 +364,7 @@ Headlines use Newsreader to give the app its editorial comic-shop register. Use 
 
 Inter is the UI workhorse. It handles navigation, metadata, forms, buttons, search results, reader status, and body text. Labels are generally uppercase with wide tracking, creating a precise cataloging tone. Eyebrow labels use extra-wide tracking and amber color; they should feel like small shelf markers rather than marketing copy.
 
-Font loading: the weights are declared once in `astro.config.mjs` and shared by every layout through `FontHead.astro` (the reader loads Inter only). Newsreader tops out at 800 on Google Fonts, so the 900 tokens above (`display-*`, `headline-lg`) render with the 800 face; no synthetic bold is used. Inter loads 400, 700 and 900 (badges). Do not use other weight utilities such as `font-semibold` or `font-medium`.
+Font loading: the weights are declared once in `astro.config.mjs` and shared by every layout through `FontHead.astro` (the reader loads Inter only). Newsreader loads 700 (default heading weight, `headline-md`) and 800 (`display-*`, `headline-lg`, via `font-extrabold`); it is never requested at 900, so no synthetic bold is used. Inter loads 400, 700 and 900 (the badge/counter token, `font-black`). Do not use other weight utilities such as `font-semibold` or `font-medium`.
 
 ## Layout
 
