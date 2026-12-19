@@ -9,7 +9,7 @@
 		"dev": "astro dev --host",
 		"start": "astro dev",
 		"start:prod": "node ./dist/server/entry.mjs",
-		"type:check": "tsc --noEmit --runExternalCode",
+		"type:check": "astro sync && tsc --noEmit --runExternalCode",
 		"build": "astro build && npx esbuild src/data/sync/sync-mylar-to-elastic.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/sync/sync-mylar-to-elastic.mjs",
 		"sync": "node --env-file=.env.local --import tsx/esm src/data/sync/sync-mylar-to-elastic.ts",
 		"preview": "npx wrangler pages dev ./dist",
