@@ -35,8 +35,6 @@ export type MylarToElasticSyncOptions = {
 	cacheCovers?: boolean;
 	/** Limit number of series synced (useful for testing). */
 	seriesLimit?: number;
-	/** Max concurrent per-issue ComicVine enrichment calls. */
-	comicVineConcurrency?: number;
 	/** Refresh after bulk (useful in dev/tests). */
 	refresh?: "true" | "false" | "wait_for";
 };
