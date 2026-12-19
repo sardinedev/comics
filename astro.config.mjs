@@ -62,6 +62,10 @@ export default defineConfig({
 	// carries its own CSRF protection via the OAuth state parameter.
 	security: {
 		checkOrigin: false,
+		// Since Astro 7.5 the Node adapter only trusts Host/X-Forwarded-Host
+		// values listed here; anything else makes Astro.url fall back to
+		// http://localhost:<port>, which leaks into absolute cover URLs.
+		allowedDomains: [{ hostname: "comics.marabyte.com" }],
 	},
 
 	vite: {
