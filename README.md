@@ -36,7 +36,15 @@ All commands are run from the root of the project:
 `npm run build` needs no app secrets, but it downloads the Google Fonts configured in
 `astro.config.mjs` from `fonts.google.com` (metadata), `fonts.googleapis.com` (CSS) and
 `fonts.gstatic.com` (font files). If a family can't be fetched, the build fails (see
-`src/lib/requiredFonts.ts`) instead of shipping fallback fonts.
+`src/lib/requiredFonts.ts`) instead of shipping fallback fonts. Astro itself only logs a
+warning when the font provider is unreachable (it would ship metric fallbacks), so the
+integration turns that into a build failure. To reproduce offline:
+
+```bash
+echo 'globalThis.fetch = async () => { throw new TypeError("offline"); };' > /tmp/nofetch.mjs
+rm -rf node_modules/.astro/fonts
+NODE_OPTIONS="--import /tmp/nofetch.mjs" npm run build   # exits 1: "No font files were resolved for Newsreader, Inter"
+```
 
 ## Project Structure
 

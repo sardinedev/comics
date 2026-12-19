@@ -16,14 +16,17 @@ export default defineConfig({
 			provider: fonts.track(fontProviders.google()),
 			name: "Newsreader",
 			cssVariable: "--font-newsreader",
-			weights: [700],
+			// Headings request 900 but Newsreader tops out at 800 (Google Fonts), so 800 is
+			// the face font-black resolves to. 700 = headline-md.
+			weights: [700, 800],
 			styles: ["normal"],
 		},
 		{
 			provider: fonts.track(fontProviders.google()),
 			name: "Inter",
 			cssVariable: "--font-inter",
-			weights: [400, 700],
+			// 900 = badges; 600 is never requested (use font-bold) to avoid mismatched faces.
+			weights: [400, 700, 900],
 			styles: ["normal"],
 		},
 	],

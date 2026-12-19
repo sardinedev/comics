@@ -364,6 +364,8 @@ Headlines use Newsreader to give the app its editorial comic-shop register. Use 
 
 Inter is the UI workhorse. It handles navigation, metadata, forms, buttons, search results, reader status, and body text. Labels are generally uppercase with wide tracking, creating a precise cataloging tone. Eyebrow labels use extra-wide tracking and amber color; they should feel like small shelf markers rather than marketing copy.
 
+Font loading: the weights are declared once in `astro.config.mjs` and shared by every layout through `FontHead.astro` (the reader loads Inter only). Newsreader tops out at 800 on Google Fonts, so the 900 tokens above (`display-*`, `headline-lg`) render with the 800 face; no synthetic bold is used. Inter loads 400, 700 and 900 (badges). Do not use other weight utilities such as `font-semibold` or `font-medium`.
+
 ## Layout
 
 The layout uses a wide maximum canvas of 1600px with compact 16px edge padding. Grids should be dense enough for browsing: cover grids use a 2:3 rhythm, horizontal gaps around 16px, and larger vertical gaps around 32px so titles and metadata have breathing room.
