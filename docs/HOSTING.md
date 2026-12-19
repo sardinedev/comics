@@ -53,6 +53,15 @@ mkdir -p /mnt/pool/appdata/comics/covers
 
 This repo includes a `Dockerfile` and a minimal `docker-compose.yml` for running the Astro server container.
 
+The `Dockerfile` is a multi-stage build on the Node version pinned in `package.json` `engines` and `.nvmrc`:
+
+- **build**: `npm ci` from `package-lock.json` (manifests are copied first, so the dependency layer stays cached until they change), then `npm run build`.
+- **runtime**: `npm ci --omit=dev` from the same lockfile, plus `dist/` from the build stage. It contains no sources and none of the dev tools (TypeScript, Vitest, Biome, Playwright). The entrypoint starts cron for the bundled sync (`dist/sync/sync-mylar-to-elastic.mjs`) and the web server (`dist/server/entry.mjs`).
+
+`.env*` files are excluded from the build context, because Astro would inline their values into `dist/`. Pass configuration as container env vars at runtime instead.
+
+`docker-compose.yml` runs the built image as it runs in production. It has no source bind mounts, because the runtime image only serves the built `dist/`. For development, use `npm run dev`.
+
 Typical lifecycle:
 
 - Build an image from the repo.

@@ -1,9 +1,13 @@
 .DS_Store
+.git
+.claude
 node_modules
 dist
 coverage
 .vscode
 .astro
 .github
-.env.local
+# Astro inlines .env* values into the build, so keep local env files out of the image.
+.env
+.env.*
 /data/covers
