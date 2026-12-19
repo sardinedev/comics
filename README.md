@@ -24,19 +24,52 @@ This app helps you:
 
 All commands are run from the root of the project:
 
-| Command              | Action                                 |
-| :------------------- | :------------------------------------- |
-| `npm install`        | Install dependencies                   |
-| `npm run dev`        | Start dev server at `localhost:4321`   |
-| `npm run build`      | Build production site to `./dist/`     |
-| `npm run preview`    | Preview build locally before deploying |
-| `npm run type:check` | Type-check TS and `.astro` files (tsc) |
-| `npx vitest run`     | Run tests                              |
+| Command              | Action                                                       |
+| :------------------- | :----------------------------------------------------------- |
+| `npm install`        | Install dependencies                                         |
+| `npm run dev`        | Start the Astro dev server (hot reload) at `localhost:4321`  |
+| `npm run build`      | Build the Node server and sync script to `./dist/`           |
+| `npm run preview`    | Run the built Node server from `./dist/` at `localhost:4321` |
+| `npm run type:check` | Type-check TS and `.astro` files (tsc)                       |
+| `npx vitest run`     | Run tests                                                    |
 
 `npm run build` needs no app secrets, but it downloads the Google Fonts configured in
 `astro.config.mjs` from `fonts.google.com` (metadata), `fonts.googleapis.com` (CSS) and
 `fonts.gstatic.com` (font files). If a family can't be fetched, the build fails (see
 `src/lib/requiredFonts.ts`) instead of shipping fallback fonts.
+
+### Previewing the production build
+
+`npm run preview` runs the standalone Node server that `npm run build` writes, the same
+entrypoint the Docker image starts. Unlike `npm run dev`, it has no hot reload and serves
+only what was last built:
+
+```bash
+npm run build
+npm run preview
+```
+
+It reads configuration from `.env.local` (git-ignored) if present, or from the shell
+environment. It needs at least:
+
+- `PUBLIC_URL=http://localhost:4321` (the same origin as `PORT`, if you change it), so login
+  runs as a local OAuth client.
+- `AUTH_ALLOWED_DID`, the DID allowed to log in.
+- `ELASTIC_API_KEY`. Login and library pages return `500` without it.
+- `HOST=127.0.0.1`. Login redirects back to `http://127.0.0.1:<port>/oauth/callback`, and the
+  default `localhost` can bind IPv6 only (as on macOS), leaving `127.0.0.1` unanswered.
+
+Mylar and Comic Vine keys are only needed for the features that call them. `ELASTIC_URL`
+overrides the default cluster, `COVERS_DIR` the cover cache (default `data/covers`), and
+`PORT` the listen port (default `4321`). See
+[Auth](docs/AUTH.md#environment-variables) and [Data Sources](docs/DATA_SOURCES.md) for the
+rest.
+
+Notes:
+
+- `DEV_BYPASS_AUTH` only works on the dev server. The preview requires a real login.
+- Astro inlines values from `.env*` files into the build, and those win over the runtime
+  environment. After changing `.env.local`, rebuild before previewing.
 
 ## Project Structure
 
@@ -72,7 +105,7 @@ Detailed documentation is available in the `docs/` folder:
 
 ## Requirements
 
-- Node.js 22.12.0 (see `.nvmrc`)
+- Node.js 26.15.1 (see `.nvmrc`)
 - Elasticsearch instance
 - Mylar instance
 - Comic Vine API key
