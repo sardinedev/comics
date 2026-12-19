@@ -18,7 +18,14 @@ const issue: DownloadableIssueBundleMetadata = {
 
 describe("toComicCacheMetadata", () => {
 	test("projects identity, cover, and true adjacent issues", () => {
-		expect(toComicCacheMetadata(issue)).toEqual({
+		// The reader passes a full issue document; extra fields must not leak.
+		const fullIssue = {
+			...issue,
+			download_status: "Downloaded",
+			current_page: 4,
+		};
+
+		expect(toComicCacheMetadata(fullIssue)).toEqual({
 			issueId: "issue-2",
 			seriesId: "series-1",
 			seriesName: "Saga",
@@ -92,18 +99,5 @@ describe("toComicCacheMetadata", () => {
 			},
 			nextIssue: null,
 		});
-		expect(metadata.issueName).toBeUndefined();
-		expect(metadata.previousIssue?.issueName).toBeUndefined();
-	});
-
-	test("ignores extra issue fields from a full document", () => {
-		const metadata = toComicCacheMetadata({
-			...issue,
-			download_status: "Downloaded",
-			current_page: 4,
-		} as DownloadableIssueBundleMetadata);
-
-		expect(metadata).not.toHaveProperty("download_status");
-		expect(metadata).not.toHaveProperty("current_page");
 	});
 });
