@@ -148,15 +148,8 @@ src/util/covers.test.ts
 
 ### Mock data
 
-Mock data for external APIs (Mylar, Comic Vine) should be placed in `src/util/mocks/` for reuse across tests.
+Shared test fixtures (including upstream API responses) should be placed in `src/util/mocks/` for reuse across tests.
 
 Existing mocks:
 
 - `expiredSession.mock.ts`: Expired-session API response shared by auth-aware client tests
-
-## Current test coverage
-
-Test files in the codebase:
-
-- `src/data/comicvine/comicvine.test.ts`
-- `src/data/elastic/elastic.test.ts`

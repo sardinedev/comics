@@ -48,7 +48,7 @@ export type SeriesFilterOptions = {
 /**
  * Minimal issue fields required to build browser-cache sidecar metadata.
  *
- * This keeps the bulk cache queries small while still giving the client enough
+ * This keeps the cache manifest query small while still giving the client enough
  * information to render cached issues without another metadata request.
  */
 export type DownloadableIssueForCache = Pick<
@@ -99,7 +99,7 @@ const SORT_CLAUSES: Record<SeriesSort, SortClause[]> = {
 	"date-desc": [{ series_year: "desc" }, { "series_name.keyword": "asc" }],
 };
 
-const CACHE_ISSUE_SOURCE_FIELDS = [
+const CACHE_MANIFEST_SOURCE_FIELDS = [
 	"issue_id",
 	"series_id",
 	"series_name",
@@ -109,10 +109,6 @@ const CACHE_ISSUE_SOURCE_FIELDS = [
 	"issue_date",
 	"issue_cover_url",
 	"issue_cover_thumb_hash",
-];
-
-const CACHE_MANIFEST_SOURCE_FIELDS = [
-	...CACHE_ISSUE_SOURCE_FIELDS,
 	"download_status",
 	"reading_state",
 ];
