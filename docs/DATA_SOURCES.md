@@ -122,7 +122,7 @@ Search, the series list and series details use 24 results per page. The series A
 - `src/data/elastic/elastic.ts`
 - Mappings live in `src/data/elastic/models/`. `npx tsx src/data/elastic/init-indices.ts` creates missing indices and adds new fields to existing ones. Changing or removing a field needs `elasticReindex` in `src/data/elastic/reindex.ts`.
 
-> Note: `src/env.d.ts` declares `ELASTIC_URL` and `ELASTIC_INDEX`, but the current implementation uses hard-coded values. The `ELASTIC_URL` is hard-coded in `src/data/elastic/elastic.ts` and the index name is defined in `src/data/elastic/models/issue.model.ts`. If you want these to be runtime-configurable, wire them through `import.meta.env`.
+> Note: `ELASTIC_URL` is read in `src/data/elastic/elastic.ts` and falls back to a hard-coded cluster URL when unset. `src/env.d.ts` also declares `ELASTIC_INDEX`, but the index name is defined in `src/data/elastic/models/issue.model.ts`.
 
 ## Keeping this doc accurate over time
 

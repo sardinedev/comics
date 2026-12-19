@@ -40,36 +40,36 @@ All commands are run from the root of the project:
 
 ### Previewing the production build
 
-`npm run preview` runs the standalone Node server that `npm run build` writes
-(`node ./dist/server/entry.mjs`), the same entrypoint the Docker image starts. Unlike
-`npm run dev`, it has no hot reload and serves only what was last built, so run
-`npm run build` first and again after any change.
+`npm run preview` runs the standalone Node server that `npm run build` writes, the same
+entrypoint the Docker image starts. Unlike `npm run dev`, it has no hot reload and serves
+only what was last built:
 
 ```bash
 npm run build
 npm run preview
 ```
 
-Configuration comes from `.env.local` (git-ignored), which the preview loads if it exists,
-or from the shell environment:
+It reads configuration from `.env.local` (git-ignored) if present, or from the shell
+environment. It needs at least:
 
-| Variable                     | Needed for preview                                                                                |
-| :--------------------------- | :------------------------------------------------------------------------------------------------ |
-| `PUBLIC_URL`                 | Yes. Use `http://localhost:4321` so login runs as a local OAuth client (see [Auth](docs/AUTH.md)) |
-| `AUTH_ALLOWED_DID`           | Yes. The DID allowed to log in; protected pages return `500` without it                           |
-| `ELASTIC_API_KEY`            | Yes. Login and library pages return `500` without it. `ELASTIC_URL` overrides the default cluster |
-| `MYLAR_URL`, `MYLAR_API_KEY` | For adding series and downloading covers                                                          |
-| `COMICVINE_API_KEY`          | For `/new` and issue lookups that fall back to Comic Vine                                         |
-| `COVERS_DIR`                 | Optional. Cover cache directory, default `data/covers`                                            |
-| `AUTH_SESSION_SECRET`        | Optional on `http://localhost` / `http://127.0.0.1`; required on any other `PUBLIC_URL`           |
-| `PORT`, `HOST`               | Optional. Listen port (default `4321`) and host (default `localhost`)                             |
+- `PUBLIC_URL=http://localhost:4321` (the same origin as `PORT`, if you change it), so login
+  runs as a local OAuth client.
+- `AUTH_ALLOWED_DID`, the DID allowed to log in.
+- `ELASTIC_API_KEY`. Login and library pages return `500` without it.
+- `HOST=127.0.0.1`. Login redirects back to `http://127.0.0.1:<port>/oauth/callback`, and the
+  default `localhost` can bind IPv6 only (as on macOS), leaving `127.0.0.1` unanswered.
+
+Mylar and Comic Vine keys are only needed for the features that call them. `ELASTIC_URL`
+overrides the default cluster, `COVERS_DIR` the cover cache (default `data/covers`), and
+`PORT` the listen port (default `4321`). See
+[Auth](docs/AUTH.md#environment-variables) and [Data Sources](docs/DATA_SOURCES.md) for the
+rest.
 
 Notes:
 
 - `DEV_BYPASS_AUTH` only works on the dev server. The preview requires a real login.
 - Astro inlines values from `.env*` files into the build, and those win over the runtime
   environment. After changing `.env.local`, rebuild before previewing.
-- If you change `PORT`, set `PUBLIC_URL` to the same origin.
 
 ## Project Structure
 
