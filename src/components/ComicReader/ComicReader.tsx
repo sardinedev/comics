@@ -3,7 +3,6 @@ import {
 	type SaveReadingProgressResult,
 	saveReadingProgress,
 } from "@lib/offline/progress-sync";
-import { isQuotaExceededError } from "@lib/offline/storage";
 import { useComputed, useSignal } from "@preact/signals";
 import type {
 	ComponentChildren,
@@ -11,7 +10,7 @@ import type {
 	TargetedMouseEvent,
 	TargetedPointerEvent,
 } from "preact";
-import { useEffect, useId, useRef } from "preact/hooks";
+import { useCallback, useEffect, useId, useRef } from "preact/hooks";
 import {
 	clampZoomTranslation,
 	classifySwipe,
@@ -32,8 +31,8 @@ import type {
 	ImageMetrics,
 	ReaderZoomState,
 } from "./comicReader.types";
-import { downloadCbz, extractPages } from "./comicReader.utils";
 import { resolveReaderStartPage } from "./offlineReader";
+import { useComicArchive } from "./useComicArchive";
 
 function defaultZoomState(): ReaderZoomState {
 	return { region: null, scale: 1, translateX: 0, translateY: 0 };
@@ -116,26 +115,51 @@ export function ComicReader({
 	cacheMetadata,
 }: ComicReaderProps) {
 	const currentPage = useSignal(0);
-	const downloadProgress = useSignal(0);
-	const error = useSignal<string | null>(null);
-	const saveError = useSignal<string | null>(null);
 	const progressSaveState = useSignal<ProgressSaveState>("queued");
 	const progressNoticeDismissed = useSignal(false);
 	const isRetryingProgress = useSignal(false);
 	const imageMetrics = useSignal<ImageMetrics | null>(null);
 	const isFullscreen = useSignal(false);
 	const isPanning = useSignal(false);
-	const isLoading = useSignal(true);
-	const pages = useSignal<string[]>([]);
-	const phase = useSignal<"downloading" | "extracting" | "ready">(
-		"downloading",
-	);
 	const showHomeScreenHint = useSignal(false);
 	const showUI = useSignal(true);
 	/** The final-page panel was dismissed to see the artwork. */
 	const endPanelDismissed = useSignal(false);
 	const supportsFullscreen = useSignal(false);
 	const zoom = useSignal<ReaderZoomState>(defaultZoomState());
+
+	const resolveStartPage = useCallback(
+		() =>
+			resolveReaderStartPage(issueId, initialPage, initialProgressUpdatedAt),
+		[issueId, initialPage, initialProgressUpdatedAt],
+	);
+	const {
+		pages,
+		phase,
+		downloadProgress,
+		isLoading,
+		error,
+		saveError,
+		dismissSaveError,
+	} = useComicArchive({
+		issueId,
+		cacheMetadata,
+		resolveStartPage,
+		onReady: (urls, savedStartPage) => {
+			pageRefs.current = new Array<HTMLDivElement | null>(urls.length).fill(
+				null,
+			);
+			imageRefs.current = new Array<HTMLImageElement | null>(urls.length).fill(
+				null,
+			);
+			setCurrentPage(
+				Math.max(0, Math.min(savedStartPage - 1, urls.length - 1)),
+			);
+			// A previous comic's zoom must not carry over to the new pages.
+			resetZoom();
+			showUI.value = false;
+		},
+	});
 
 	const pageLabel = useComputed(
 		() => `${currentPage.value + 1} / ${pages.value.length}`,
@@ -419,75 +443,9 @@ export function ComicReader({
 		supportsFullscreen.value =
 			typeof document.documentElement.requestFullscreen === "function";
 		lastSavedPageRef.current = null;
-		saveError.value = null;
 		progressSaveIdRef.current += 1;
 		isRetryingProgress.value = false;
 		setProgressSaveState("queued");
-
-		let cancelled = false;
-		let createdUrls: string[] = [];
-
-		(async () => {
-			try {
-				const [cbz, savedStartPage] = await Promise.all([
-					downloadCbz(
-						issueId,
-						(ratio) => {
-							downloadProgress.value = ratio;
-						},
-						cacheMetadata,
-						{
-							onSaveError: (saveFailure) => {
-								if (cancelled) return;
-								saveError.value = isQuotaExceededError(saveFailure)
-									? "Storage is full, so this comic wasn’t saved for offline reading. Free space on the Cache page."
-									: "This comic couldn’t be saved for offline reading.";
-							},
-						},
-					),
-					resolveReaderStartPage(
-						issueId,
-						initialPage,
-						initialProgressUpdatedAt,
-					),
-				]);
-				if (cancelled) return;
-
-				phase.value = "extracting";
-				const urls = await extractPages(cbz);
-				if (cancelled) {
-					for (const url of urls) URL.revokeObjectURL(url);
-					return;
-				}
-
-				createdUrls = urls;
-				pageRefs.current = new Array<HTMLDivElement | null>(urls.length).fill(
-					null,
-				);
-				imageRefs.current = new Array<HTMLImageElement | null>(
-					urls.length,
-				).fill(null);
-				pages.value = urls;
-				const startPage = Math.max(
-					0,
-					Math.min(savedStartPage - 1, urls.length - 1),
-				);
-				setCurrentPage(startPage);
-				phase.value = "ready";
-				isLoading.value = false;
-				showUI.value = false;
-			} catch (err) {
-				if (cancelled) return;
-				error.value =
-					err instanceof Error ? err.message : "Failed to load comic";
-				isLoading.value = false;
-			}
-		})();
-
-		return () => {
-			cancelled = true;
-			for (const url of createdUrls) URL.revokeObjectURL(url);
-		};
 	}, [issueId, initialPage, initialProgressUpdatedAt, cacheMetadata]);
 
 	useEffect(() => {
@@ -1109,12 +1067,7 @@ export function ComicReader({
 				class={`pointer-events-none absolute inset-x-0 top-[calc(var(--edge-top)+3rem)] z-30 flex flex-col gap-2 ${EDGE_X}`}
 			>
 				{saveError.value && (
-					<ReaderNotice
-						role="status"
-						onDismiss={() => {
-							saveError.value = null;
-						}}
-					>
+					<ReaderNotice role="status" onDismiss={dismissSaveError}>
 						{saveError.value}
 					</ReaderNotice>
 				)}
