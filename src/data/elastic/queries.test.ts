@@ -282,6 +282,167 @@ describe("series browsing", () => {
 			}),
 		);
 	});
+
+	const SERIES_SOURCE_FIELDS = [
+		"series_id",
+		"series_name",
+		"series_year",
+		"series_publisher",
+		"series_total_issues",
+	];
+	const COVER_SOURCE_FIELDS = ["issue_cover_url", "issue_cover_thumb_hash"];
+
+	// Each hit also carries the other query's inner hit, so a projection that
+	// read the wrong name would surface the decoy cover.
+	const coveredHit = (innerHitName: string, decoyInnerHitName: string) => ({
+		_source: {
+			series_id: "saga",
+			series_name: "Saga",
+			series_year: "2012",
+			series_publisher: "Image",
+			series_total_issues: 66,
+		},
+		inner_hits: {
+			[decoyInnerHitName]: {
+				hits: { hits: [{ _source: { issue_cover_url: "/covers/decoy.jpg" } }] },
+			},
+			[innerHitName]: {
+				hits: {
+					hits: [
+						{
+							_source: {
+								issue_cover_url: "/covers/saga-1.jpg",
+								issue_cover_thumb_hash: "thumb-saga",
+							},
+						},
+					],
+				},
+			},
+		},
+	});
+	const coveredSummary = {
+		series_id: "saga",
+		series_name: "Saga",
+		series_year: "2012",
+		series_cover_url: "/covers/saga-1.jpg",
+		series_cover_thumb_hash: "thumb-saga",
+		series_publisher: "Image",
+		series_total_issues: 66,
+	};
+	// A sparse series document with no cover inner hit.
+	const uncoveredHit = { _source: { series_id: "bare" } };
+	const uncoveredSummary = {
+		series_id: "bare",
+		series_name: "",
+		series_year: "",
+	};
+
+	test("maps series hits with and without a cover, skipping hits without a source", async () => {
+		elasticState.search.mockResolvedValueOnce({
+			...seriesPage(2),
+			hits: {
+				hits: [coveredHit("first_issue", "latest_cover"), uncoveredHit, {}],
+			},
+		});
+
+		const result = await queries.getAllSeries(1, 24);
+
+		expect(result.items).toEqual([coveredSummary, uncoveredSummary]);
+	});
+
+	test("recently added series share the projection via their latest cover", async () => {
+		elasticState.search.mockResolvedValueOnce({
+			hits: { hits: [coveredHit("latest_cover", "first_issue"), uncoveredHit] },
+		});
+
+		const result = await queries.getRecentlyAdded(6);
+
+		expect(result).toEqual([coveredSummary, uncoveredSummary]);
+		expect(elasticState.search).toHaveBeenCalledExactlyOnceWith({
+			index: "issues",
+			size: 6,
+			collapse: {
+				field: "series_id",
+				inner_hits: {
+					name: "latest_cover",
+					size: 1,
+					sort: [{ issue_date: "desc" }],
+					_source: COVER_SOURCE_FIELDS,
+				},
+			},
+			sort: [{ added_to_library_at: "desc" }],
+			_source: SERIES_SOURCE_FIELDS,
+		});
+	});
+
+	test("library browsing sends filters and sort without relevance clauses", async () => {
+		elasticState.search.mockResolvedValueOnce(seriesPage(0));
+
+		await queries.getAllSeries(1, 18, "date-desc", {
+			publisher: "Image",
+			year: "2012",
+			readingState: "reading",
+		});
+
+		expect(elasticState.search).toHaveBeenCalledExactlyOnceWith({
+			index: "issues",
+			size: 18,
+			from: 0,
+			query: {
+				bool: {
+					filter: [
+						{ term: { series_publisher: "Image" } },
+						{ term: { series_year: "2012" } },
+						{ term: { reading_state: "reading" } },
+					],
+				},
+			},
+			sort: [
+				{ series_year: "desc" },
+				{ "series_name.keyword": "asc" },
+				{ series_id: "asc" },
+			],
+			collapse: {
+				field: "series_id",
+				inner_hits: {
+					name: "first_issue",
+					size: 1,
+					sort: [{ issue_date: "asc" }],
+					_source: COVER_SOURCE_FIELDS,
+				},
+			},
+			_source: SERIES_SOURCE_FIELDS,
+			aggs: {
+				total_series: {
+					cardinality: { field: "series_id", precision_threshold: 10_000 },
+				},
+			},
+		});
+	});
+
+	test("library search keeps relevance clauses and sorts by score by default", async () => {
+		elasticState.search.mockResolvedValueOnce(seriesPage(0));
+
+		await queries.searchLibrarySeries("Saga", 1, 24);
+
+		const [request] = elasticState.search.mock.calls[0];
+		expect(request.query.bool).toMatchObject({
+			filter: [],
+			minimum_should_match: 1,
+		});
+		expect(request.query.bool.should).toEqual([
+			{
+				multi_match: {
+					query: "Saga",
+					fields: ["series_name^3", "series_publisher"],
+					type: "best_fields",
+					fuzziness: "AUTO",
+				},
+			},
+			{ prefix: { "series_name.keyword": { value: "Saga", boost: 2 } } },
+		]);
+		expect(request.sort).toEqual([{ _score: "desc" }, { series_id: "asc" }]);
+	});
 });
 
 describe("getSeriesCacheManifest", () => {

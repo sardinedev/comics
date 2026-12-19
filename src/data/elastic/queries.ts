@@ -20,6 +20,18 @@ type SeriesHitSource = Pick<
 type CoverHitSource = Pick<Issue, "issue_cover_url" | "issue_cover_thumb_hash">;
 type SeriesAggregations = { total_series: { value: number } };
 
+const SERIES_SUMMARY_SOURCE_FIELDS = [
+	"series_id",
+	"series_name",
+	"series_year",
+	"series_publisher",
+	"series_total_issues",
+] satisfies (keyof SeriesHitSource)[];
+const SERIES_COVER_SOURCE_FIELDS = [
+	"issue_cover_url",
+	"issue_cover_thumb_hash",
+] satisfies (keyof CoverHitSource)[];
+
 export type SeriesSummary = {
 	series_id: string;
 	series_name: string;
@@ -441,36 +453,21 @@ export async function getContinueReading(limit = 5): Promise<Issue[]> {
 }
 
 /**
- * Recently added series, collapsed so each series appears once.
- * Sorted by the most recent `added_to_library_at` across all issues in the series.
+ * Projects hits collapsed on `series_id` to series summaries, in hit order.
+ *
+ * The cover comes from the named one-issue inner hit; a series without that
+ * inner hit has no cover. Hits without a `_source` are skipped.
  */
-export async function getRecentlyAdded(limit = 6): Promise<SeriesSummary[]> {
-	const response = await elastic.search<SeriesHitSource>({
-		index: ISSUES_INDEX,
-		size: limit,
-		collapse: {
-			field: "series_id",
-			inner_hits: {
-				name: "latest_cover",
-				size: 1,
-				sort: [{ issue_date: "desc" }],
-				_source: ["issue_cover_url", "issue_cover_thumb_hash"],
-			},
-		},
-		sort: [{ added_to_library_at: "desc" }],
-		_source: [
-			"series_id",
-			"series_name",
-			"series_year",
-			"series_publisher",
-			"series_total_issues",
-		],
-	});
-
-	return response.hits.hits.flatMap((hit) => {
+function toSeriesSummaries(
+	hits: estypes.SearchHit<SeriesHitSource>[],
+	coverInnerHit: "first_issue" | "latest_cover",
+): SeriesSummary[] {
+	return hits.flatMap((hit) => {
 		const src = hit._source;
 		if (!src) return [];
-		const cover = hit.inner_hits?.latest_cover?.hits?.hits?.[0]?._source as
+		// The client types inner hits as `any`; the query fetches only
+		// SERIES_COVER_SOURCE_FIELDS for them.
+		const cover = hit.inner_hits?.[coverInnerHit]?.hits?.hits?.[0]?._source as
 			| CoverHitSource
 			| undefined;
 		return [
@@ -485,6 +482,43 @@ export async function getRecentlyAdded(limit = 6): Promise<SeriesSummary[]> {
 			},
 		];
 	});
+}
+
+/** Exact-match filter clauses for library series browsing and search. */
+function seriesFilterClauses(
+	filters: SeriesFilters,
+): estypes.QueryDslQueryContainer[] {
+	const clauses: estypes.QueryDslQueryContainer[] = [];
+	if (filters.publisher)
+		clauses.push({ term: { series_publisher: filters.publisher } });
+	if (filters.year) clauses.push({ term: { series_year: filters.year } });
+	if (filters.readingState)
+		clauses.push({ term: { reading_state: filters.readingState } });
+	return clauses;
+}
+
+/**
+ * Recently added series, collapsed so each series appears once.
+ * Sorted by the most recent `added_to_library_at` across all issues in the series.
+ */
+export async function getRecentlyAdded(limit = 6): Promise<SeriesSummary[]> {
+	const response = await elastic.search<SeriesHitSource>({
+		index: ISSUES_INDEX,
+		size: limit,
+		collapse: {
+			field: "series_id",
+			inner_hits: {
+				name: "latest_cover",
+				size: 1,
+				sort: [{ issue_date: "desc" }],
+				_source: SERIES_COVER_SOURCE_FIELDS,
+			},
+		},
+		sort: [{ added_to_library_at: "desc" }],
+		_source: SERIES_SUMMARY_SOURCE_FIELDS,
+	});
+
+	return toSeriesSummaries(response.hits.hits, "latest_cover");
 }
 
 /**
@@ -544,20 +578,13 @@ export async function querySeriesPage(
 	filters: SeriesFilters,
 	q?: string,
 ) {
-	const filter: estypes.QueryDslQueryContainer[] = [];
-	if (filters.publisher)
-		filter.push({ term: { series_publisher: filters.publisher } });
-	if (filters.year) filter.push({ term: { series_year: filters.year } });
-	if (filters.readingState)
-		filter.push({ term: { reading_state: filters.readingState } });
-
 	const response = await elastic.search<SeriesHitSource, SeriesAggregations>({
 		index: ISSUES_INDEX,
 		size,
 		from,
 		query: {
 			bool: {
-				filter,
+				filter: seriesFilterClauses(filters),
 				...(q && {
 					should: [
 						{
@@ -584,16 +611,10 @@ export async function querySeriesPage(
 				name: "first_issue",
 				size: 1,
 				sort: [{ issue_date: "asc" }],
-				_source: ["issue_cover_url", "issue_cover_thumb_hash"],
+				_source: SERIES_COVER_SOURCE_FIELDS,
 			},
 		},
-		_source: [
-			"series_id",
-			"series_name",
-			"series_year",
-			"series_publisher",
-			"series_total_issues",
-		],
+		_source: SERIES_SUMMARY_SOURCE_FIELDS,
 		aggs: {
 			total_series: {
 				cardinality: { field: "series_id", precision_threshold: 10_000 },
@@ -602,24 +623,7 @@ export async function querySeriesPage(
 	});
 
 	const total = response.aggregations?.total_series.value ?? 0;
-	const items: SeriesSummary[] = response.hits.hits.flatMap((hit) => {
-		const src = hit._source;
-		if (!src) return [];
-		const innerHit = hit.inner_hits?.first_issue?.hits?.hits?.[0]?._source as
-			| CoverHitSource
-			| undefined;
-		return [
-			{
-				series_id: src.series_id,
-				series_name: src.series_name ?? "",
-				series_year: src.series_year ?? "",
-				series_cover_url: innerHit?.issue_cover_url,
-				series_cover_thumb_hash: innerHit?.issue_cover_thumb_hash,
-				series_publisher: src.series_publisher,
-				series_total_issues: src.series_total_issues,
-			},
-		];
-	});
+	const items = toSeriesSummaries(response.hits.hits, "first_issue");
 
 	return { items, total };
 }
