@@ -10,18 +10,21 @@ export const OAUTH_SCOPE = "atproto";
 const DEFAULT_KEY_ID = "key-1";
 
 /**
- * JWK members that carry private key material (RFC 7518 §6.2.2, §6.3.2, §6.4.1).
- * None of these may ever appear in published metadata.
+ * JWK members that may appear in published metadata (RFC 7517 §4, RFC 7518
+ * §6.2.1, §6.3.1). Everything else — private material such as `d`, `p`, `q`,
+ * `dp`, `dq`, `qi`, `oth`, `k`, or any unknown member — is dropped.
  */
-const PRIVATE_JWK_FIELDS = [
-	"d",
-	"p",
-	"q",
-	"dp",
-	"dq",
-	"qi",
-	"oth",
-	"k",
+const PUBLIC_JWK_FIELDS = [
+	"kty",
+	"crv",
+	"x",
+	"y",
+	"n",
+	"e",
+	"kid",
+	"alg",
+	"use",
+	"key_ops",
 ] as const;
 
 /** Thrown for missing or malformed auth configuration. Messages never contain key material. */
@@ -95,13 +98,17 @@ export function parsePrivateJwk(rawKey: string | undefined): Jwk {
 	}
 
 	const jwk = parsed as Record<string, unknown>;
-	return { ...jwk, kid: jwk.kid || DEFAULT_KEY_ID } as Jwk;
+	const kid = typeof jwk.kid === "string" && jwk.kid ? jwk.kid : DEFAULT_KEY_ID;
+	return { ...jwk, kid } as Jwk;
 }
 
-/** Projects a JWK onto its public members by dropping every private field. */
+/** Projects a JWK onto its allowlisted public members. */
 export function toPublicJwk(jwk: Jwk): Jwk {
-	const publicJwk: Record<string, unknown> = { ...jwk };
-	for (const field of PRIVATE_JWK_FIELDS) delete publicJwk[field];
+	const source = jwk as Record<string, unknown>;
+	const publicJwk: Record<string, unknown> = {};
+	for (const field of PUBLIC_JWK_FIELDS) {
+		if (source[field] !== undefined) publicJwk[field] = source[field];
+	}
 	return publicJwk as Jwk;
 }
 

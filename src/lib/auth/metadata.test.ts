@@ -96,6 +96,7 @@ describe("parsePrivateJwk", () => {
 		expect(parsePrivateJwk('{"kty":"EC","d":"x"}').kid).toBe("key-1");
 		expect(parsePrivateJwk('{"kty":"EC","kid":""}').kid).toBe("key-1");
 		expect(parsePrivateJwk('{"kty":"EC","kid":"mine"}').kid).toBe("mine");
+		expect(parsePrivateJwk('{"kty":"EC","kid":42}').kid).toBe("key-1");
 	});
 });
 
@@ -108,6 +109,14 @@ describe("toPublicJwk", () => {
 		}
 		expect(publicJwk).toEqual({ ...PUBLIC_JWK_MEMBERS, kid: "synthetic-kid" });
 		expect(JSON.stringify(publicJwk)).not.toContain("private-");
+	});
+
+	it("drops unknown members rather than publishing them", () => {
+		const publicJwk = toPublicJwk({
+			...PRIVATE_JWK,
+			note: "private-note",
+		} as unknown as Jwk);
+		expect(publicJwk).not.toHaveProperty("note");
 	});
 
 	it("does not mutate the private JWK", () => {
