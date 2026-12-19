@@ -142,23 +142,14 @@ check mobile and desktop sizes. Files outside `src/` and `tests/`, and other ext
 Tests should be placed next to the code they're testing with a `.test.ts` extension. For example:
 
 ```
-src/util/formatter.ts
-src/util/formatter.test.ts
+src/util/covers.ts
+src/util/covers.test.ts
 ```
 
 ### Mock data
 
-Mock data for external APIs (Mylar, Comic Vine) should be placed in `src/util/mocks/` for reuse across tests.
+Shared test fixtures (including upstream API responses) should be placed in `src/util/mocks/` for reuse across tests.
 
 Existing mocks:
 
-- `comicvineIssues.mock.ts`: Sample Comic Vine issue data
-- `comicvineVolume.mock.ts`: Sample Comic Vine volume data
-
-## Current test coverage
-
-Test files in the codebase:
-
-- `src/data/comicvine/comicvine.test.ts`
-- `src/data/elastic/elastic.test.ts`
-- `src/util/formatter.test.ts`
+- `expiredSession.mock.ts`: Expired-session API response shared by auth-aware client tests

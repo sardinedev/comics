@@ -48,7 +48,7 @@ export type SeriesFilterOptions = {
 /**
  * Minimal issue fields required to build browser-cache sidecar metadata.
  *
- * This keeps the bulk cache queries small while still giving the client enough
+ * This keeps the cache manifest query small while still giving the client enough
  * information to render cached issues without another metadata request.
  */
 export type DownloadableIssueForCache = Pick<
@@ -99,7 +99,7 @@ const SORT_CLAUSES: Record<SeriesSort, SortClause[]> = {
 	"date-desc": [{ series_year: "desc" }, { "series_name.keyword": "asc" }],
 };
 
-const CACHE_ISSUE_SOURCE_FIELDS = [
+const CACHE_MANIFEST_SOURCE_FIELDS = [
 	"issue_id",
 	"series_id",
 	"series_name",
@@ -109,10 +109,6 @@ const CACHE_ISSUE_SOURCE_FIELDS = [
 	"issue_date",
 	"issue_cover_url",
 	"issue_cover_thumb_hash",
-];
-
-const CACHE_MANIFEST_SOURCE_FIELDS = [
-	...CACHE_ISSUE_SOURCE_FIELDS,
 	"download_status",
 	"reading_state",
 ];
@@ -330,74 +326,6 @@ async function queryIssuesPage(seriesId: string, { from, size }: PageWindow) {
 }
 
 /**
- * Fetches all Mylar-downloaded issues in a series for browser cache status.
- *
- * @param seriesId - Series id whose downloaded issues should be listed.
- * @returns Downloaded issues with only the fields needed for cache metadata.
- */
-export async function getDownloadedSeriesIssues(
-	seriesId: string,
-): Promise<DownloadableIssueForCache[]> {
-	const response = await elastic.search<DownloadableIssueForCache>({
-		index: ISSUES_INDEX,
-		size: 1000,
-		query: {
-			bool: {
-				filter: [
-					{ term: { series_id: seriesId } },
-					{ term: { download_status: "Downloaded" } },
-				],
-			},
-		},
-		sort: [{ issue_number: "asc" }],
-		_source: CACHE_ISSUE_SOURCE_FIELDS,
-	});
-
-	return hitSources(response.hits.hits);
-}
-
-/**
- * Fetches unread Mylar-downloaded issues in a series for bulk cache downloads.
- *
- * Missing reading state is treated as unread so newly imported issues are
- * eligible for the bulk cache action.
- *
- * @param seriesId - Series id whose unread downloaded issues should be listed.
- * @returns Unread downloaded issues with only the fields needed for cache metadata.
- */
-export async function getUnreadDownloadedSeriesIssues(
-	seriesId: string,
-): Promise<DownloadableIssueForCache[]> {
-	const response = await elastic.search<DownloadableIssueForCache>({
-		index: ISSUES_INDEX,
-		size: 1000,
-		query: {
-			bool: {
-				filter: [
-					{ term: { series_id: seriesId } },
-					{ term: { download_status: "Downloaded" } },
-					{
-						bool: {
-							should: [
-								{ term: { reading_state: "unread" } },
-								{
-									bool: { must_not: [{ exists: { field: "reading_state" } }] },
-								},
-							],
-							minimum_should_match: 1,
-						},
-					},
-				],
-			},
-		},
-		sort: [{ issue_number: "asc" }],
-		_source: CACHE_ISSUE_SOURCE_FIELDS,
-	});
-
-	return hitSources(response.hits.hits);
-}
-
-/**
  * The 12 most recently added issues, sorted by added_to_library_at desc.
  */
 export async function getNewlyAddedIssues(): Promise<Issue[]> {
@@ -492,21 +420,6 @@ export async function getNextDownloadedIssue(
 			},
 		},
 		sort: [{ issue_number: "asc" }, { issue_date: "asc" }],
-	});
-
-	return response.hits.hits[0]?._source ?? null;
-}
-
-/**
- * The most recently opened issue the user is currently reading.
- * Used for the homepage hero.
- */
-export async function getNowReading(): Promise<Issue | null> {
-	const response = await elastic.search<Issue>({
-		index: ISSUES_INDEX,
-		size: 1,
-		query: { term: { reading_state: "reading" } },
-		sort: [{ last_opened_at: "desc" }],
 	});
 
 	return response.hits.hits[0]?._source ?? null;

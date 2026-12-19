@@ -13,7 +13,7 @@ Each data source has a dedicated module in `src/data/` that exposes multiple fun
 
 Shared shapes live next to the clients:
 
-- `src/util/comics.types.ts`: normalized `Issue` shape used throughout the app
+- `src/data/comics.types.ts`: normalized `Issue` shape used throughout the app
 - `src/data/mylar/mylar.types.ts`, `src/data/comicvine/comicvine.types.ts`: upstream response typings
 
 ## Upstream sources
@@ -109,7 +109,7 @@ Search, the series list and series details use 24 results per page. The series A
 
 **What it stores**
 
-- A normalized `Issue` document (see `src/util/comics.types.ts`) used by pages and API routes.
+- A normalized `Issue` document (see `src/data/comics.types.ts`) used by pages and API routes.
 - The index name is defined as `ISSUES_INDEX` in `src/data/elastic/models/issue.model.ts`.
 
 **Configuration**
