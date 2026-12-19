@@ -10,8 +10,8 @@ const { currentPage, totalPages } = Astro.props;
 
 {totalPages > 0 ? (
 	<p class="text-xs text-slate-400">
-		Page <span class="font-semibold text-slate-300">{currentPage}</span> of{" "}
-		<span class="font-semibold text-slate-300">{totalPages}</span>
+		Page <span class="font-bold text-slate-300">{currentPage}</span> of{" "}
+		<span class="font-bold text-slate-300">{totalPages}</span>
 	</p>
 ) : (
 	<p class="text-xs text-slate-400">No results</p>

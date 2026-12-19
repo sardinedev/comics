@@ -808,7 +808,7 @@ export function ComicReader({
 				<p class="text-sm text-red-400">{error.value}</p>
 				<a
 					href={offlineMode ? "/cache" : `/comic/${issueId}`}
-					class="text-sm font-semibold text-amber-500 hover:underline"
+					class="text-sm font-bold text-amber-500 hover:underline"
 				>
 					{offlineMode ? "Back to saved comics" : "Back to issue"}
 				</a>
@@ -1008,20 +1008,18 @@ export function ComicReader({
 				{showHomeScreenHint.value && (
 					<div class={`pb-2 ${EDGE_X}`}>
 						<div class="pointer-events-auto rounded-xl bg-slate-900/95 p-4 shadow-xl">
-							<p class="mb-1 text-sm font-semibold text-white">
-								Fullscreen on iOS
-							</p>
+							<p class="mb-1 text-sm font-bold text-white">Fullscreen on iOS</p>
 							<p class="text-sm text-slate-400">
-								Tap <span class="font-medium text-white">Share</span> →{" "}
-								<span class="font-medium text-white">Add to Home Screen</span>{" "}
-								to read without browser chrome.
+								Tap <span class="text-white">Share</span> →{" "}
+								<span class="text-white">Add to Home Screen</span> to read
+								without browser chrome.
 							</p>
 							<button
 								type="button"
 								onClick={() => {
 									showHomeScreenHint.value = false;
 								}}
-								class={`mt-3 text-xs font-semibold text-amber-500 ${FOCUS_RING}`}
+								class={`mt-3 text-xs font-bold text-amber-500 ${FOCUS_RING}`}
 							>
 								Got it
 							</button>
@@ -1043,7 +1041,7 @@ export function ComicReader({
 										<p class="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-500">
 											Next issue?
 										</p>
-										<p class="truncate text-sm font-semibold text-white">
+										<p class="truncate text-sm font-bold text-white">
 											{nextIssue.seriesName} #{nextIssue.issueNumber}
 										</p>
 										{nextIssue.issueName && (
@@ -1060,7 +1058,7 @@ export function ComicReader({
 									</a>
 								</>
 							) : (
-								<p class="min-w-0 flex-1 py-2 text-center text-sm font-semibold text-white">
+								<p class="min-w-0 flex-1 py-2 text-center text-sm font-bold text-white">
 									Next issue isn’t downloaded
 								</p>
 							)}
@@ -1089,7 +1087,7 @@ export function ComicReader({
 							<Icon name="chevron-left" />
 						</button>
 						<p
-							class="min-w-20 text-center text-sm font-semibold tabular-nums text-white/80"
+							class="min-w-20 text-center text-sm font-bold tabular-nums text-white/80"
 							aria-live="polite"
 							aria-atomic="true"
 						>

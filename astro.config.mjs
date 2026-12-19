@@ -16,14 +16,16 @@ export default defineConfig({
 			provider: fonts.track(fontProviders.google()),
 			name: "Newsreader",
 			cssVariable: "--font-newsreader",
-			weights: [700],
+			// 800 = display/headline-lg (font-extrabold), 700 = headline-md and default headings.
+			weights: [700, 800],
 			styles: ["normal"],
 		},
 		{
 			provider: fonts.track(fontProviders.google()),
 			name: "Inter",
 			cssVariable: "--font-inter",
-			weights: [400, 700],
+			// 900 = badges; 600 is never requested (use font-bold) to avoid mismatched faces.
+			weights: [400, 700, 900],
 			styles: ["normal"],
 		},
 	],

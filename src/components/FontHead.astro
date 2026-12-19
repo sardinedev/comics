@@ -1,0 +1,32 @@
+---
+import { Font } from "astro:assets";
+
+/**
+ * Shared font head setup for every layout. Faces are declared once in
+ * `astro.config.mjs`; this only decides which families a page needs and which
+ * faces to preload, so the reader stays minimal (Inter only, no Newsreader).
+ *
+ * Preloads cover the faces that are visible on first paint. Other weights
+ * declared in the config (e.g. Inter 900 for badges) load on demand.
+ */
+interface Props {
+	/** Include Newsreader (headings). Leave off for UI-only pages like the reader. */
+	display?: boolean;
+}
+
+const { display = true } = Astro.props;
+---
+
+{display && (
+	<Font
+		cssVariable="--font-newsreader"
+		preload={[{ weight: 800, style: "normal" }]}
+	/>
+)}
+<Font
+	cssVariable="--font-inter"
+	preload={[
+		{ weight: 400, style: "normal" },
+		{ weight: 700, style: "normal" },
+	]}
+/>

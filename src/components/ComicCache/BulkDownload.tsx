@@ -269,12 +269,12 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 							class="flex flex-col gap-2 border-t border-slate-800 p-4"
 						>
 							<div class="flex flex-wrap justify-between gap-2 text-xs text-slate-400">
-								<span class="truncate font-semibold text-slate-300">
+								<span class="truncate font-bold text-slate-300">
 									{activeIssue
 										? formatIssueLabel(activeIssue)
 										: "Caching comics"}
 								</span>
-								<span class="font-semibold tabular-nums text-amber-500">
+								<span class="font-bold tabular-nums text-amber-500">
 									{clampedRunProgress}%
 								</span>
 							</div>
@@ -297,7 +297,7 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 					{checkFailed && (
 						<p
 							role="alert"
-							class="border-t border-slate-800 p-4 text-xs font-semibold text-red-400"
+							class="border-t border-slate-800 p-4 text-xs font-bold text-red-400"
 						>
 							Couldn’t read the offline cache. Retry the check, or keep reading
 							online.
@@ -307,7 +307,7 @@ export function BulkDownload({ issues, downloadedIssues }: BulkDownloadProps) {
 					{failedIssues.length > 0 && phase !== "downloading" && (
 						<p
 							role="alert"
-							class="border-t border-slate-800 p-4 text-xs font-semibold text-red-400"
+							class="border-t border-slate-800 p-4 text-xs font-bold text-red-400"
 						>
 							{stopReason === "storage-full" ? (
 								<>

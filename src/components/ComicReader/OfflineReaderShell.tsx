@@ -29,7 +29,9 @@ export function OfflineReaderShell() {
 		return (
 			<main class="flex h-dvh w-dvw flex-col items-center justify-center gap-5 bg-black px-6 text-center">
 				<div class="max-w-sm space-y-2" role="alert">
-					<h1 class="text-lg font-bold text-white">Saved comic unavailable</h1>
+					<h1 class="font-sans text-lg font-bold text-white">
+						Saved comic unavailable
+					</h1>
 					<p class="text-sm leading-6 text-slate-400">{error.value}</p>
 				</div>
 				<a

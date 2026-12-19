@@ -1,6 +1,8 @@
 ---
+import FontHead from "@components/FontHead.astro";
 import { getAllowedDids } from "@lib/auth/allowed";
 import { getSessionDid } from "@lib/auth/session";
+import "../styles/global.css";
 
 const allowedDids = getAllowedDids();
 if (allowedDids.length === 0) {
@@ -35,11 +37,9 @@ const errorMessage = error
 		<meta name="viewport" content="width=device-width, initial-scale=1.0">
 		<title>Sign in — Sardines Reading Comics</title>
 		<link rel="icon" type="image/svg+xml" href="/logo.svg">
-		<style>
-		@import "tailwindcss";
-		</style>
+		<FontHead />
 	</head>
-	<body class="min-h-screen bg-slate-950 text-white antialiased">
+	<body class="min-h-screen bg-slate-950 font-sans text-white antialiased">
 		<!-- Background noise texture -->
 		<div
 			class="pointer-events-none fixed inset-0 opacity-[0.025]"
@@ -65,7 +65,7 @@ const errorMessage = error
 					>
 						Personal Library
 					</p>
-					<h1 class="mt-1 text-3xl font-black tracking-tight text-white">
+					<h1 class="mt-1 text-3xl font-extrabold tracking-tight text-white">
 						Sardines Reading Comics
 					</h1>
 				</div>
