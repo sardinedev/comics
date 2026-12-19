@@ -1,9 +1,17 @@
 .DS_Store
+.git
+.claude
 node_modules
 dist
 coverage
 .vscode
 .astro
 .github
-.env.local
+# Not build inputs; keeps doc and test edits from invalidating the build layer.
+docs
+tests
+*.md
+# Astro inlines .env* values into the build, so keep local env files out of the image.
+.env
+.env.*
 /data/covers
