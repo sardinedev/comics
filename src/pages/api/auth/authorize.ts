@@ -7,7 +7,12 @@ export const GET: APIRoute = () =>
 export const POST: APIRoute = async ({ request }) => {
 	const formData = await request.formData();
 	const handleValue = formData.get("handle");
-	const handle = typeof handleValue === "string" ? handleValue.trim() : "";
+	// The login form renders a decorative "@" prefix, so users naturally type
+	// "@alice.bsky.social" — the identity resolver rejects the leading "@".
+	const handle =
+		typeof handleValue === "string"
+			? handleValue.trim().replace(/^@+/, "")
+			: "";
 
 	if (!handle) {
 		return new Response(null, {
