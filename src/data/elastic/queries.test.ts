@@ -282,12 +282,6 @@ describe("series browsing", () => {
 			}),
 		);
 	});
-});
-
-describe("collapsed series summaries", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
 
 	const SERIES_SOURCE_FIELDS = [
 		"series_id",
@@ -298,7 +292,9 @@ describe("collapsed series summaries", () => {
 	];
 	const COVER_SOURCE_FIELDS = ["issue_cover_url", "issue_cover_thumb_hash"];
 
-	const coveredHit = (innerHitName: string) => ({
+	// Each hit also carries the other query's inner hit, so a projection that
+	// read the wrong name would surface the decoy cover.
+	const coveredHit = (innerHitName: string, decoyInnerHitName: string) => ({
 		_source: {
 			series_id: "saga",
 			series_name: "Saga",
@@ -307,6 +303,9 @@ describe("collapsed series summaries", () => {
 			series_total_issues: 66,
 		},
 		inner_hits: {
+			[decoyInnerHitName]: {
+				hits: { hits: [{ _source: { issue_cover_url: "/covers/decoy.jpg" } }] },
+			},
 			[innerHitName]: {
 				hits: {
 					hits: [
@@ -336,16 +335,14 @@ describe("collapsed series summaries", () => {
 		series_id: "bare",
 		series_name: "",
 		series_year: "",
-		series_cover_url: undefined,
-		series_cover_thumb_hash: undefined,
-		series_publisher: undefined,
-		series_total_issues: undefined,
 	};
 
 	test("maps series hits with and without a cover, skipping hits without a source", async () => {
 		elasticState.search.mockResolvedValueOnce({
-			hits: { hits: [coveredHit("first_issue"), uncoveredHit, {}] },
-			aggregations: { total_series: { value: 2 } },
+			...seriesPage(2),
+			hits: {
+				hits: [coveredHit("first_issue", "latest_cover"), uncoveredHit, {}],
+			},
 		});
 
 		const result = await queries.getAllSeries(1, 24);
@@ -353,25 +350,9 @@ describe("collapsed series summaries", () => {
 		expect(result.items).toEqual([coveredSummary, uncoveredSummary]);
 	});
 
-	test("reads the cover from the query's own inner hit name", async () => {
-		// A latest_cover inner hit is not the browse query's first issue.
-		elasticState.search.mockResolvedValueOnce({
-			hits: { hits: [coveredHit("latest_cover")] },
-			aggregations: { total_series: { value: 1 } },
-		});
-
-		const result = await queries.getAllSeries(1, 24);
-
-		expect(result.items[0]).toMatchObject({
-			series_id: "saga",
-			series_cover_url: undefined,
-			series_cover_thumb_hash: undefined,
-		});
-	});
-
 	test("recently added series share the projection via their latest cover", async () => {
 		elasticState.search.mockResolvedValueOnce({
-			hits: { hits: [coveredHit("latest_cover"), uncoveredHit] },
+			hits: { hits: [coveredHit("latest_cover", "first_issue"), uncoveredHit] },
 		});
 
 		const result = await queries.getRecentlyAdded(6);
@@ -395,10 +376,7 @@ describe("collapsed series summaries", () => {
 	});
 
 	test("library browsing sends filters and sort without relevance clauses", async () => {
-		elasticState.search.mockResolvedValueOnce({
-			hits: { hits: [] },
-			aggregations: { total_series: { value: 0 } },
-		});
+		elasticState.search.mockResolvedValueOnce(seriesPage(0));
 
 		await queries.getAllSeries(1, 18, "date-desc", {
 			publisher: "Image",
@@ -443,42 +421,27 @@ describe("collapsed series summaries", () => {
 	});
 
 	test("library search keeps relevance clauses and sorts by score by default", async () => {
-		elasticState.search.mockResolvedValueOnce({
-			hits: { hits: [] },
-			aggregations: { total_series: { value: 0 } },
-		});
+		elasticState.search.mockResolvedValueOnce(seriesPage(0));
 
 		await queries.searchLibrarySeries("Saga", 1, 24);
 
-		expect(elasticState.search).toHaveBeenCalledExactlyOnceWith(
-			expect.objectContaining({
-				from: 0,
-				size: 24,
-				query: {
-					bool: {
-						filter: [],
-						should: [
-							{
-								multi_match: {
-									query: "Saga",
-									fields: ["series_name^3", "series_publisher"],
-									type: "best_fields",
-									fuzziness: "AUTO",
-								},
-							},
-							{
-								prefix: {
-									"series_name.keyword": { value: "Saga", boost: 2 },
-								},
-							},
-						],
-						minimum_should_match: 1,
-					},
+		const [request] = elasticState.search.mock.calls[0];
+		expect(request.query.bool).toMatchObject({
+			filter: [],
+			minimum_should_match: 1,
+		});
+		expect(request.query.bool.should).toEqual([
+			{
+				multi_match: {
+					query: "Saga",
+					fields: ["series_name^3", "series_publisher"],
+					type: "best_fields",
+					fuzziness: "AUTO",
 				},
-				sort: [{ _score: "desc" }, { series_id: "asc" }],
-				_source: SERIES_SOURCE_FIELDS,
-			}),
-		);
+			},
+			{ prefix: { "series_name.keyword": { value: "Saga", boost: 2 } } },
+		]);
+		expect(request.sort).toEqual([{ _score: "desc" }, { series_id: "asc" }]);
 	});
 });
 

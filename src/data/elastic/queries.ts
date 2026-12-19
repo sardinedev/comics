@@ -20,7 +20,6 @@ type SeriesHitSource = Pick<
 type CoverHitSource = Pick<Issue, "issue_cover_url" | "issue_cover_thumb_hash">;
 type SeriesAggregations = { total_series: { value: number } };
 
-/** Series fields fetched by collapsed series queries. */
 const SERIES_SUMMARY_SOURCE_FIELDS = [
 	"series_id",
 	"series_name",
@@ -28,7 +27,6 @@ const SERIES_SUMMARY_SOURCE_FIELDS = [
 	"series_publisher",
 	"series_total_issues",
 ] satisfies (keyof SeriesHitSource)[];
-/** Cover fields fetched by a collapsed series query's one-issue inner hit. */
 const SERIES_COVER_SOURCE_FIELDS = [
 	"issue_cover_url",
 	"issue_cover_thumb_hash",
