@@ -21,22 +21,6 @@ const { useComicArchive } = await import("./useComicArchive");
 const mockedDownloadCbz = vi.mocked(downloadCbz);
 const mockedExtractPages = vi.mocked(extractPages);
 
-type Deferred<T> = {
-	promise: Promise<T>;
-	resolve: (value: T) => void;
-	reject: (reason: unknown) => void;
-};
-
-function deferred<T>(): Deferred<T> {
-	let resolve!: (value: T) => void;
-	let reject!: (reason: unknown) => void;
-	const promise = new Promise<T>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
-
 /** Each issue's archive bytes carry its id, so extraction can tell them apart. */
 function archiveFor(issueId: string): Uint8Array {
 	return new TextEncoder().encode(issueId);
@@ -52,6 +36,10 @@ function urlsFor(issueId: string, count = 2): string[] {
 const startPages: Record<string, () => Promise<number>> = {
 	a: async () => 1,
 	b: async () => 2,
+};
+
+const failingStartPage = async (): Promise<number> => {
+	throw new Error("Progress lookup failed");
 };
 
 let archive: ComicArchive;
@@ -87,7 +75,7 @@ afterEach(() => {
 
 describe("useComicArchive", () => {
 	test("publishes the pages and the resolved start page once ready", async () => {
-		const download = deferred<Uint8Array>();
+		const download = Promise.withResolvers<Uint8Array>();
 		mockedDownloadCbz.mockReturnValueOnce(download.promise);
 		const onReady = vi.fn();
 		await render(<Harness issueId="b" onReady={onReady} />);
@@ -115,6 +103,25 @@ describe("useComicArchive", () => {
 		await vi.waitFor(() => expect(archive.isLoading.value).toBe(false));
 		expect(archive.error.value).toBe("Download failed (500)");
 		expect(archive.pages.value).toEqual([]);
+		expect(onReady).not.toHaveBeenCalled();
+	});
+
+	test("reports a failed start page lookup as an error", async () => {
+		const onReady = vi.fn();
+		function FailingHarness() {
+			archive = useComicArchive({
+				issueId: "a",
+				onReady,
+				resolveStartPage: failingStartPage,
+			});
+			return null;
+		}
+		await render(<FailingHarness />);
+
+		await vi.waitFor(() => expect(archive.isLoading.value).toBe(false));
+		expect(archive.error.value).toBe("Progress lookup failed");
+		expect(archive.pages.value).toEqual([]);
+		expect(mockedExtractPages).not.toHaveBeenCalled();
 		expect(onReady).not.toHaveBeenCalled();
 	});
 
@@ -154,7 +161,7 @@ describe("useComicArchive", () => {
 		);
 		await vi.waitFor(() => expect(archive.isLoading.value).toBe(false));
 
-		const nextDownload = deferred<Uint8Array>();
+		const nextDownload = Promise.withResolvers<Uint8Array>();
 		mockedDownloadCbz.mockReturnValueOnce(nextDownload.promise);
 		await rerender(<Harness issueId="b" onReady={onReady} />);
 
@@ -173,7 +180,7 @@ describe("useComicArchive", () => {
 	});
 
 	test("ignores a download that finishes after switching comics", async () => {
-		const staleDownload = deferred<Uint8Array>();
+		const staleDownload = Promise.withResolvers<Uint8Array>();
 		let staleProgress: ((ratio: number) => void) | undefined;
 		let staleSaveError: ((error: unknown) => void) | undefined;
 		mockedDownloadCbz.mockImplementationOnce(
@@ -204,7 +211,7 @@ describe("useComicArchive", () => {
 	});
 
 	test("revokes pages extracted after switching comics instead of showing them", async () => {
-		const staleExtraction = deferred<string[]>();
+		const staleExtraction = Promise.withResolvers<string[]>();
 		mockedExtractPages.mockReturnValueOnce(staleExtraction.promise);
 		const onReady = vi.fn();
 		const { rerender } = await render(
@@ -222,7 +229,7 @@ describe("useComicArchive", () => {
 	});
 
 	test("ignores a failure that arrives after switching comics", async () => {
-		const staleDownload = deferred<Uint8Array>();
+		const staleDownload = Promise.withResolvers<Uint8Array>();
 		mockedDownloadCbz.mockReturnValueOnce(staleDownload.promise);
 		const { rerender } = await render(
 			<Harness issueId="a" onReady={vi.fn()} />,
@@ -239,7 +246,7 @@ describe("useComicArchive", () => {
 	});
 
 	test("revokes pages extracted after unmounting", async () => {
-		const staleExtraction = deferred<string[]>();
+		const staleExtraction = Promise.withResolvers<string[]>();
 		mockedExtractPages.mockReturnValueOnce(staleExtraction.promise);
 		const onReady = vi.fn();
 		const { unmount } = await render(<Harness issueId="a" onReady={onReady} />);

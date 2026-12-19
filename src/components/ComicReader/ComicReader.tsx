@@ -155,6 +155,8 @@ export function ComicReader({
 			setCurrentPage(
 				Math.max(0, Math.min(savedStartPage - 1, urls.length - 1)),
 			);
+			// A previous comic's zoom must not carry over to the new pages.
+			resetZoom();
 			showUI.value = false;
 		},
 	});

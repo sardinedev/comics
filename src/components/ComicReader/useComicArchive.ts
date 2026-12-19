@@ -1,7 +1,12 @@
 import type { ComicCacheMetadataInput } from "@components/ComicCache/comicCache.utils";
 import { isQuotaExceededError } from "@lib/offline/storage";
-import { batch, type ReadonlySignal, useSignal } from "@preact/signals";
-import { useEffect, useRef } from "preact/hooks";
+import {
+	batch,
+	type ReadonlySignal,
+	useComputed,
+	useSignal,
+} from "@preact/signals";
+import { useCallback, useEffect, useRef } from "preact/hooks";
 import { downloadCbz, extractPages } from "./comicReader.utils";
 
 export type ComicArchivePhase = "downloading" | "extracting" | "ready";
@@ -53,9 +58,16 @@ export function useComicArchive({
 	const pages = useSignal<string[]>([]);
 	const phase = useSignal<ComicArchivePhase>("downloading");
 	const downloadProgress = useSignal(0);
-	const isLoading = useSignal(true);
 	const error = useSignal<string | null>(null);
 	const saveError = useSignal<string | null>(null);
+	/** Loading until the pages are ready or the load has failed. */
+	const isLoading = useComputed(
+		() => phase.value !== "ready" && error.value === null,
+	);
+
+	const dismissSaveError = useCallback(() => {
+		saveError.value = null;
+	}, []);
 
 	// The latest callback, so a re-render doesn't restart the load.
 	const onReadyRef = useRef(onReady);
@@ -70,7 +82,6 @@ export function useComicArchive({
 			pages.value = [];
 			phase.value = "downloading";
 			downloadProgress.value = 0;
-			isLoading.value = true;
 			error.value = null;
 			saveError.value = null;
 		});
@@ -109,12 +120,10 @@ export function useComicArchive({
 				pages.value = urls;
 				onReadyRef.current(urls, startPage);
 				phase.value = "ready";
-				isLoading.value = false;
 			} catch (err) {
 				if (cancelled) return;
 				error.value =
 					err instanceof Error ? err.message : "Failed to load comic";
-				isLoading.value = false;
 			}
 		})();
 
@@ -131,8 +140,6 @@ export function useComicArchive({
 		isLoading,
 		error,
 		saveError,
-		dismissSaveError: () => {
-			saveError.value = null;
-		},
+		dismissSaveError,
 	};
 }
