@@ -59,8 +59,10 @@ const { title } = Astro.props;
 		}
 		</style>
 		<script>
+		import { focusPopoverInvokers } from "@lib/popoverFocus";
 		import { initialisePwa } from "@lib/pwa/client";
 
+		focusPopoverInvokers();
 		void initialisePwa();
 		</script>
 	</body>

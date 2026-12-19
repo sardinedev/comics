@@ -6,13 +6,13 @@ export const SERIES_SORT_OPTIONS = [
 	{ value: "title-asc", label: "Title A–Z", icon: "sort-asc" },
 	{ value: "title-desc", label: "Title Z–A", icon: "sort-desc" },
 ] as const;
-const STATES = ["unread", "reading", "read"] as const;
+export const READING_STATES = ["unread", "reading", "read"] as const;
 
 export type SeriesSort = (typeof SERIES_SORT_OPTIONS)[number]["value"];
 export type SeriesFilters = {
 	publisher?: string;
 	year?: string;
-	readingState?: (typeof STATES)[number];
+	readingState?: (typeof READING_STATES)[number];
 };
 
 function positiveInteger(input: string | number | null, fallback: number) {
@@ -75,7 +75,7 @@ export function browseParams(params: URLSearchParams) {
 	const filters: SeriesFilters = {
 		publisher: params.get("publisher")?.trim() || undefined,
 		year: params.get("year")?.trim() || undefined,
-		readingState: STATES.find((value) => value === state),
+		readingState: READING_STATES.find((value) => value === state),
 	};
 	return {
 		page: pageWindow(params.get("page")).page,
@@ -104,7 +104,7 @@ export function browseUrl(
 }
 
 /** URL parameter for each browsing filter. */
-const FILTER_PARAMS = {
+export const FILTER_PARAMS = {
 	readingState: "state",
 	publisher: "publisher",
 	year: "year",

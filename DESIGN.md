@@ -396,7 +396,7 @@ Cover cards are the main visual unit. Preserve the 2:3 aspect ratio, use crisp c
 
 ### Navigation, Filters, and Search
 
-Navigation is sparse and label-like, using small uppercase text. Filters, sort menus, and pagination use 48px touch targets, square borders, and amber active states. Search should feel like a command palette: dark, focused, full-width on small screens, and modestly constrained on larger screens.
+Navigation is sparse and label-like, using small uppercase text. Filters, sort menus, and pagination use 48px touch targets, square borders, and amber active states. Filter and sort panels share one popover shell: a titled panel with a sticky close button. Escape, an outside click, or the close button dismisses it; opening one panel closes the other; and focus returns to its trigger. Where anchor positioning is supported, the panel drops below the page toolbar (or flips above it) and is never taller than the space left in the viewport. Elsewhere it is a bottom sheet capped at 85% of the viewport. Long publisher or year lists scroll inside the panel. Search should feel like a command palette: dark, focused, full-width on small screens, and modestly constrained on larger screens.
 
 ### Reader
 
