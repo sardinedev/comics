@@ -13,6 +13,7 @@ function mount(id: string) {
 	popover.id = id;
 	popover.setAttribute("popover", "auto");
 	popover.setAttribute("data-utility-popover", "");
+	popover.tabIndex = -1;
 	popover.innerHTML = `
 		<button type="button" popovertarget="${id}" popovertargetaction="hide">Close</button>
 		<a href="#${id}-option">Option</a>`;
@@ -64,6 +65,22 @@ describe("utility popovers", () => {
 		await userEvent.click(close);
 
 		expect(isOpen(popover)).toBe(false);
+		expect(document.activeElement).toBe(trigger);
+	});
+
+	test("focus returns to the trigger when it never left the page landmark", async () => {
+		// Safari again, on a page whose `<main tabindex="-1">` holds focus: the
+		// click opens the panel without moving focus, so nothing restores it.
+		const main = document.createElement("main");
+		main.tabIndex = -1;
+		document.body.prepend(main);
+		main.focus();
+		const { trigger, popover } = mount("filter");
+		popover.showPopover();
+
+		popover.hidePopover();
+		await new Promise((resolve) => setTimeout(resolve));
+
 		expect(document.activeElement).toBe(trigger);
 	});
 

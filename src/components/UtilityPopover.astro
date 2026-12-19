@@ -5,6 +5,10 @@
  * `popover="auto"` gives Escape and light dismiss, and closes any other open
  * auto popover so panels never stack. Open it with a button whose
  * `popovertarget` is this `id`.
+ *
+ * `tabindex="-1"` keeps a click on the panel's non-focusable parts inside it:
+ * Safari doesn't focus buttons on click and otherwise moves focus to the
+ * nearest focusable ancestor, such as `<main tabindex="-1">`.
  */
 import Icon from "@components/Icon/Icon.astro";
 
@@ -22,6 +26,7 @@ const titleId = `${id}-title`;
 	id={id}
 	popover="auto"
 	role="dialog"
+	tabindex="-1"
 	aria-labelledby={titleId}
 	class="utility-popover border-t-2 border-amber-500 bg-slate-900 shadow-xl shadow-black/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-amber-500"
 	data-utility-popover

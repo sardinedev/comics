@@ -28,8 +28,9 @@ describe("UtilityPopover shell", () => {
 		expect(shell).not.toMatch(/popover="manual"/);
 	});
 
-	test("is a dialog named by its visible title", () => {
+	test("is a focusable dialog named by its visible title", () => {
 		expect(shell).toMatch(/role="dialog"/);
+		expect(shell).toMatch(/tabindex="-1"/);
 		expect(shell).toMatch(/aria-labelledby=\{titleId\}/);
 		expect(shell).toMatch(/id=\{titleId\}[\s\S]*?\{title\}/);
 	});
