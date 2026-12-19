@@ -3,6 +3,16 @@
 	"extends": ["config:best-practices", "customManagers:biomeVersions"],
 	"packageRules": [
 		{
+			"matchUpdateTypes": [
+				"minor",
+				"patch",
+				"pin",
+				"digest",
+				"lockFileMaintenance"
+			],
+			"automerge": true
+		},
+		{
 			"description": "atproto packages share @atproto/jwk; bumping one alone installs two incompatible copies. Renovate has no built-in atproto monorepo group.",
 			"matchSourceUrls": ["https://github.com/bluesky-social/atproto"],
 			"groupName": "atproto",
