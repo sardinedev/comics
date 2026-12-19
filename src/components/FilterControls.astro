@@ -2,7 +2,13 @@
 import Icon from "@components/Icon/Icon.astro";
 import UtilityPopover from "@components/UtilityPopover.astro";
 
-import { browseParams, browseUrl } from "@lib/browsing";
+import {
+	browseParams,
+	browseUrl,
+	FILTER_PARAMS,
+	READING_STATES,
+	type SeriesFilters,
+} from "@lib/browsing";
 
 type Props = {
 	filterOptions: { publishers: string[]; years: string[] };
@@ -11,47 +17,35 @@ type Props = {
 
 const { filterOptions, showReadingState = true } = Astro.props;
 
-const { publisher, year, readingState } = browseParams(
-	Astro.url.searchParams,
-).filters;
-const activeCount = [publisher, year, readingState].filter(Boolean).length;
+const { filters } = browseParams(Astro.url.searchParams);
+const activeCount = Object.values(filters).filter(Boolean).length;
 
 type Section = {
-	param: string;
+	key: keyof SeriesFilters;
 	label: string;
-	current: string | undefined;
+	/** Option values and labels, after the implicit "All". */
 	options: [value: string, label: string][];
 };
 
-const all = (values: string[]) =>
-	[["", "All"], ...values.map((v) => [v, v])] as Section["options"];
+const sameLabel = (values: string[]) =>
+	values.map((v): [string, string] => [v, v]);
 
-// Sections with only the "All" option (no publishers or years) are hidden.
-const sections = [
-	showReadingState && {
-		param: "state",
-		label: "Reading State",
-		current: readingState,
-		options: [
-			["", "All"],
-			["unread", "Unread"],
-			["reading", "Reading"],
-			["read", "Read"],
-		],
-	},
+const readingStateSection: Section = {
+	key: "readingState",
+	label: "Reading State",
+	options: READING_STATES.map((s) => [s, s[0].toUpperCase() + s.slice(1)]),
+};
+const allSections: Section[] = [
+	...(showReadingState ? [readingStateSection] : []),
 	{
-		param: "publisher",
+		key: "publisher",
 		label: "Publisher",
-		current: publisher,
-		options: all(filterOptions.publishers),
+		options: sameLabel(filterOptions.publishers),
 	},
-	{
-		param: "year",
-		label: "Year",
-		current: year,
-		options: all(filterOptions.years),
-	},
-].filter((s): s is Section => !!s && s.options.length > 1);
+	{ key: "year", label: "Year", options: sameLabel(filterOptions.years) },
+];
+// Publisher and year are hidden when the library has none to offer.
+const sections = allSections.filter((section) => section.options.length > 0);
 ---
 
 <button
@@ -78,39 +72,43 @@ const sections = [
 
 <UtilityPopover id="filter-popover" title="Filters">
 	<div class="divide-y divide-slate-800">
-		{sections.map(({ param, label, current, options }) => (
-			<div class="flex flex-col gap-3 p-4">
-				<span
-					id={`filter-${param}-label`}
-					class="text-[10px] font-bold uppercase tracking-widest text-slate-400"
-				>
-					{label}
-				</span>
-				<ul
-					aria-labelledby={`filter-${param}-label`}
-					class="flex flex-wrap gap-2"
-				>
-					{options.map(([value, text]) => {
-						const active = (current ?? "") === value;
-						return (
-							<li>
-								<a
-									href={browseUrl(Astro.url, param, value || null)}
-									aria-current={active ? "true" : undefined}
-									class:list={[
-										"inline-flex min-h-12 items-center border px-3 text-xs font-bold uppercase tracking-widest transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500",
-										active
-											? "border-amber-500 bg-amber-500 text-slate-900"
-											: "border-slate-700 text-slate-400 hover:border-amber-500 hover:text-amber-500",
-									]}
-								>
-									{text}
-								</a>
-							</li>
-						);
-					})}
-				</ul>
-			</div>
-		))}
+		{sections.map(({ key, label, options }) => {
+			const param = FILTER_PARAMS[key];
+			const current = filters[key] ?? "";
+			return (
+				<div class="flex flex-col gap-3 p-4">
+					<span
+						id={`filter-${param}-label`}
+						class="text-[10px] font-bold uppercase tracking-widest text-slate-400"
+					>
+						{label}
+					</span>
+					<ul
+						aria-labelledby={`filter-${param}-label`}
+						class="flex flex-wrap gap-2"
+					>
+						{[["", "All"], ...options].map(([value, text]) => {
+							const active = current === value;
+							return (
+								<li>
+									<a
+										href={browseUrl(Astro.url, param, value || null)}
+										aria-current={active ? "true" : undefined}
+										class:list={[
+											"inline-flex min-h-12 items-center border px-3 text-xs font-bold uppercase tracking-widest transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500",
+											active
+												? "border-amber-500 bg-amber-500 text-slate-900"
+												: "border-slate-700 text-slate-400 hover:border-amber-500 hover:text-amber-500",
+										]}
+									>
+										{text}
+									</a>
+								</li>
+							);
+						})}
+					</ul>
+				</div>
+			);
+		})}
 	</div>
 </UtilityPopover>

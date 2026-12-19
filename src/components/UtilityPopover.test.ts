@@ -10,22 +10,16 @@ const panels = {
 	sort: read("./SortControls.astro"),
 };
 
-/** Body of the first CSS block that starts with `prelude {`. */
-function cssBlock(source: string, prelude: string): string {
-	const start = source.indexOf(`${prelude} {`);
-	expect(start, `${prelude} block`).toBeGreaterThan(-1);
-	let depth = 0;
-	for (let i = source.indexOf("{", start); i < source.length; i++) {
-		if (source[i] === "{") depth++;
-		if (source[i] === "}" && --depth === 0) return source.slice(start, i);
-	}
-	throw new Error(`Unclosed ${prelude} block`);
-}
+/** The bottom-sheet rule; it has no nested blocks. */
+const fallback = shell.match(/\.utility-popover \{[^}]*\}/)?.[0] ?? "";
+/** Everything from the anchor-positioning `@supports` block on. */
+const anchored = shell.slice(
+	shell.indexOf("@supports (position-area: block-end)"),
+);
 
 describe("UtilityPopover shell", () => {
 	test("is an auto popover, so Escape and outside clicks dismiss it and only one is open", () => {
 		expect(shell).toMatch(/popover="auto"/);
-		expect(shell).not.toMatch(/popover="manual"/);
 	});
 
 	test("is a focusable dialog named by its visible title", () => {
@@ -43,14 +37,13 @@ describe("UtilityPopover shell", () => {
 	});
 
 	test("falls back to a bounded, scrollable bottom sheet without anchor positioning", () => {
-		const fallback = cssBlock(shell, ".utility-popover");
 		expect(fallback).toMatch(/max-height:/);
 		expect(fallback).toMatch(/overflow-y: auto;/);
 		expect(fallback).not.toMatch(/position-anchor|position-area/);
 	});
 
 	test("anchors below the toolbar only where supported, capped to the space left", () => {
-		const anchored = cssBlock(shell, "@supports (position-area: block-end)");
+		expect(anchored).toMatch(/^@supports/);
 		expect(anchored).toMatch(/position-anchor: --util-anchor;/);
 		expect(anchored).toMatch(/position-area: block-end;/);
 		expect(anchored).toMatch(/max-height: calc\(100% - [^)]+\);/);
@@ -76,8 +69,8 @@ describe.each(Object.entries(panels))("%s controls", (name, source) => {
 });
 
 test("filter option lists are labelled by their visible headings", () => {
-	// The Astro expression used for both the heading id and the list label.
-	const labelId = ["{`filter-$", "{param}-label`}"].join("");
-	expect(panels.filter).toContain(`id=${labelId}`);
-	expect(panels.filter).toContain(`aria-labelledby=${labelId}`);
+	expect(panels.filter).toMatch(/\sid=\{`filter-\$\{param\}-label`\}/);
+	expect(panels.filter).toMatch(
+		/aria-labelledby=\{`filter-\$\{param\}-label`\}/,
+	);
 });

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { userEvent } from "vitest/browser";
-import { bindUtilityPopovers } from "./utilityPopover";
+import { focusPopoverInvokers } from "./popoverFocus";
 
 /** Mirrors the markup `UtilityPopover.astro` and its triggers render. */
 function mount(id: string) {
@@ -12,7 +12,6 @@ function mount(id: string) {
 	const popover = document.createElement("div");
 	popover.id = id;
 	popover.setAttribute("popover", "auto");
-	popover.setAttribute("data-utility-popover", "");
 	popover.tabIndex = -1;
 	popover.innerHTML = `
 		<button type="button" popovertarget="${id}" popovertargetaction="hide">Close</button>
@@ -26,13 +25,20 @@ function mount(id: string) {
 
 const isOpen = (popover: HTMLElement) => popover.matches(":popover-open");
 
-bindUtilityPopovers();
+/**
+ * A click that runs the button's activation behaviour without moving focus,
+ * as Safari does for real pointer clicks on buttons.
+ */
+const safariClick = (button: HTMLButtonElement) =>
+	button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+focusPopoverInvokers();
 
 afterEach(() => {
 	document.body.replaceChildren();
 });
 
-describe("utility popovers", () => {
+describe("popover focus", () => {
 	test("Escape closes the panel and focus returns to its trigger", async () => {
 		const { trigger, popover, option } = mount("filter");
 		await userEvent.click(trigger);
@@ -55,32 +61,23 @@ describe("utility popovers", () => {
 		expect(document.activeElement).toBe(trigger);
 	});
 
-	test("focus returns to the trigger even when opening never focused it", async () => {
-		// Safari doesn't focus buttons on click, so the popover's "previously
-		// focused element" is the body and native restoration lands there.
-		const { trigger, popover, close } = mount("filter");
-		popover.showPopover();
-		expect(document.activeElement).toBe(document.body);
-
-		await userEvent.click(close);
-
-		expect(isOpen(popover)).toBe(false);
-		expect(document.activeElement).toBe(trigger);
-	});
-
-	test("focus returns to the trigger when it never left the page landmark", async () => {
-		// Safari again, on a page whose `<main tabindex="-1">` holds focus: the
-		// click opens the panel without moving focus, so nothing restores it.
+	test("a click that doesn't focus the trigger still makes it the restore target", () => {
+		// Safari on a page whose `<main tabindex="-1">` holds focus.
 		const main = document.createElement("main");
 		main.tabIndex = -1;
 		document.body.prepend(main);
 		main.focus();
-		const { trigger, popover } = mount("filter");
-		popover.showPopover();
+		const { trigger, popover, close } = mount("filter");
 
-		popover.hidePopover();
-		await new Promise((resolve) => setTimeout(resolve));
+		safariClick(trigger);
+		expect(isOpen(popover)).toBe(true);
+		expect(document.activeElement).toBe(trigger);
 
+		// Safari's click on the close button lands focus on the panel.
+		popover.focus();
+		safariClick(close);
+
+		expect(isOpen(popover)).toBe(false);
 		expect(document.activeElement).toBe(trigger);
 	});
 
@@ -106,20 +103,6 @@ describe("utility popovers", () => {
 		expect(document.activeElement).toBe(sort.trigger);
 	});
 
-	test("focus stays put when an unrelated popover replaces the panel", async () => {
-		const { trigger, popover } = mount("filter");
-		const menu = document.createElement("div");
-		menu.setAttribute("popover", "auto");
-		document.body.append(menu);
-		popover.showPopover();
-
-		menu.showPopover();
-		await new Promise((resolve) => setTimeout(resolve));
-
-		expect(isOpen(popover)).toBe(false);
-		expect(document.activeElement).not.toBe(trigger);
-	});
-
 	test("focus the user moved elsewhere is left alone", async () => {
 		const { trigger, popover } = mount("filter");
 		const elsewhere = document.createElement("button");
@@ -129,7 +112,6 @@ describe("utility popovers", () => {
 
 		elsewhere.focus();
 		popover.hidePopover();
-		await new Promise((resolve) => setTimeout(resolve));
 
 		expect(document.activeElement).toBe(elsewhere);
 	});

@@ -28,20 +28,23 @@ const { sort: currentSort } = browseParams(Astro.url.searchParams);
 
 <UtilityPopover id="sort-popover" title="Sort by">
 	<ul class="flex flex-col">
-		{options.map((opt, i) => (
-			<li class:list={[{ "border-t border-slate-800": i > 0 }]}>
-				<a
-					href={browseUrl(Astro.url, "sort", opt.value)}
-					aria-current={currentSort === opt.value ? "true" : undefined}
-					class:list={[
-						"flex min-h-12 items-center gap-3 px-4 py-3 text-xs font-bold uppercase tracking-widest transition-colors hover:bg-slate-800 hover:text-amber-500 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-amber-500",
-						currentSort === opt.value ? "text-amber-500" : "text-slate-400",
-					]}
-				>
-					<Icon name={opt.icon} class="h-4 w-4" color="currentColor" />
-					{opt.label}
-				</a>
-			</li>
-		))}
+		{options.map(({ value, label, icon }, i) => {
+			const active = currentSort === value;
+			return (
+				<li class:list={[{ "border-t border-slate-800": i > 0 }]}>
+					<a
+						href={browseUrl(Astro.url, "sort", value)}
+						aria-current={active ? "true" : undefined}
+						class:list={[
+							"flex min-h-12 items-center gap-3 px-4 py-3 text-xs font-bold uppercase tracking-widest transition-colors hover:bg-slate-800 hover:text-amber-500 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-amber-500",
+							active ? "text-amber-500" : "text-slate-400",
+						]}
+					>
+						<Icon name={icon} class="h-4 w-4" color="currentColor" />
+						{label}
+					</a>
+				</li>
+			);
+		})}
 	</ul>
 </UtilityPopover>
