@@ -47,7 +47,7 @@
 		"@vitest/coverage-v8": "5.1.2",
 		"esbuild": "0.28.2",
 		"playwright": "1.66.0",
-		"tsx": "4.23.15",
+		"tsx": "4.23.16",
 		"typescript": "7.1.2",
 		"vitest": "5.1.2",
 		"vitest-browser-preact": "2.0.0"
