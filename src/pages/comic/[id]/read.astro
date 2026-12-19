@@ -1,5 +1,5 @@
 ---
-import type { ComicCacheMetadataInput } from "@components/ComicCache/comicCache.utils";
+import { toComicCacheMetadata } from "@components/ComicCache/comicCacheMetadata";
 import { ComicReader } from "@components/ComicReader/ComicReader";
 import {
 	getAdjacentSeriesIssueReferences,
@@ -34,31 +34,7 @@ const [nextIssue, adjacency] = await Promise.all([
 // series order instead of presenting a later downloaded issue as "next".
 const exactNextIssue =
 	adjacency.nextIssue?.issue_id === nextIssue?.issue_id ? nextIssue : null;
-const cacheMetadata: ComicCacheMetadataInput = {
-	issueId: issue.issue_id,
-	seriesId: issue.series_id,
-	seriesName: issue.series_name,
-	seriesYear: issue.series_year,
-	issueNumber: issue.issue_number,
-	issueName: issue.issue_name ?? undefined,
-	issueDate: issue.issue_date,
-	coverUrl: issue.issue_cover_url,
-	coverThumbHash: issue.issue_cover_thumb_hash,
-	previousIssue: adjacency.previousIssue
-		? {
-				issueId: adjacency.previousIssue.issue_id,
-				issueNumber: adjacency.previousIssue.issue_number,
-				issueName: adjacency.previousIssue.issue_name ?? undefined,
-			}
-		: null,
-	nextIssue: adjacency.nextIssue
-		? {
-				issueId: adjacency.nextIssue.issue_id,
-				issueNumber: adjacency.nextIssue.issue_number,
-				issueName: adjacency.nextIssue.issue_name ?? undefined,
-			}
-		: null,
-};
+const cacheMetadata = toComicCacheMetadata({ ...issue, ...adjacency });
 ---
 
 <ReaderLayout title={`Read: ${issue.series_name} #${issue.issue_number}`}>
