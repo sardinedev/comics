@@ -9,7 +9,7 @@ Personal comics library browser. Astro 6 SSR (`output: "server"`) with Node adap
 ```bash
 npm run dev          # dev server at localhost:4321
 npm test             # vitest run (once)
-npm run type:check   # astro check
+npm run type:check   # tsc + Astro content mapper (TS 7.1)
 npm run build        # astro build + esbuild sync script
 ```
 

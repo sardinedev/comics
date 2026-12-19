@@ -11,5 +11,11 @@
 			"@lib/*": ["./src/lib/*"],
 			"@stores/*": ["./src/stores/*"]
 		}
-	}
+	},
+	"contentMappers": [
+		{
+			"package": "@astrojs/ts-content-mapper",
+			"extensions": [".astro"]
+		}
+	]
 }

@@ -30,7 +30,7 @@ All commands are run from the root of the project:
 | `npm run dev`        | Start dev server at `localhost:4321`   |
 | `npm run build`      | Build production site to `./dist/`     |
 | `npm run preview`    | Preview build locally before deploying |
-| `npm run type:check` | Run Astro type checking                |
+| `npm run type:check` | Type-check TS and `.astro` files (tsc) |
 | `npx vitest run`     | Run tests                              |
 
 `npm run build` needs no app secrets, but it downloads the Google Fonts configured in
