@@ -40,6 +40,7 @@ After the callback, the server stores only the **DID** in a signed cookie — no
 src/
   lib/auth/
     client.ts     — NodeOAuthClient singleton (dev/prod config)
+    metadata.ts   — Production client metadata + public JWK, shared by client.ts and client-metadata.json.ts
     session.ts    — HMAC-signed cookie (stores DID only)
     store.ts      — Elasticsearch adapter for OAuth state + sessions
   middleware.ts   — Route protection, injects locals.did
