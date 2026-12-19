@@ -24,10 +24,14 @@ function configuredWeights(): Record<string, number[]> {
 	return result;
 }
 
-// Tailwind weight utilities -> numeric weight. Only weights DESIGN.md defines
+// Tailwind weight utilities (400/700/900). Only weights DESIGN.md defines
 // (400, 700, 900) may be used; others (e.g. font-semibold/600) would be
 // matched to a neighbouring face or synthesised.
-const allowed = { "font-normal": 400, "font-bold": 700, "font-black": 900 };
+const allowed: Record<string, number> = {
+	"font-normal": 400,
+	"font-bold": 700,
+	"font-black": 900,
+};
 
 describe("font weights", () => {
 	const weights = configuredWeights();
@@ -41,20 +45,18 @@ describe("font weights", () => {
 
 	test("source only uses weight utilities backed by a loaded face", () => {
 		const unsupported: string[] = [];
-		const used = new Set<string>();
+		const used = new Set<number>();
 		for (const file of sourceFiles(join(root, "src"))) {
 			const text = readFileSync(file, "utf8");
 			for (const [, cls] of text.matchAll(
 				/(?<![\w-])(font-(?:thin|extralight|light|normal|medium|semibold|bold|extrabold|black))(?![\w-])/g,
 			)) {
-				used.add(cls);
-				if (!(cls in allowed)) unsupported.push(`${file}: ${cls}`);
+				if (cls in allowed) used.add(allowed[cls]);
+				else unsupported.push(`${file}: ${cls}`);
 			}
 		}
 		expect(unsupported).toEqual([]);
-		for (const cls of used) {
-			const weight = allowed[cls as keyof typeof allowed];
-			if (weight) expect(weights.Inter).toContain(weight);
-		}
+		// Every weight in use has an Inter face (headings use Newsreader's 700/800).
+		for (const weight of used) expect(weights.Inter).toContain(weight);
 	});
 });
