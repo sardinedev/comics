@@ -78,6 +78,28 @@ describe("getOAuthClient", () => {
 		expect(clientMetadata.redirect_uris[0]).not.toContain("localhost");
 	});
 
+	it("keeps the loopback client metadata exact and skips the signing key in local dev", async () => {
+		process.env.PUBLIC_URL = "http://localhost:3000";
+		process.env.ATPROTO_PRIVATE_KEY_JWK = JSON.stringify({ kty: "EC", d: "x" });
+		const { getOAuthClient } = await import("./client");
+
+		await getOAuthClient();
+
+		const { clientMetadata, keyset } = NodeOAuthClientMock.mock.calls[0][0];
+		expect(clientMetadata).toEqual({
+			client_id: `http://localhost?redirect_uri=${encodeURIComponent("http://127.0.0.1/oauth/callback")}&scope=atproto`,
+			redirect_uris: ["http://127.0.0.1:3000/oauth/callback"],
+			response_types: ["code"],
+			grant_types: ["authorization_code", "refresh_token"],
+			scope: "atproto",
+			dpop_bound_access_tokens: true,
+			application_type: "native",
+			token_endpoint_auth_method: "none",
+		});
+		expect(keyset).toBeUndefined();
+		expect(JoseKeyMock.fromImportable).not.toHaveBeenCalled();
+	});
+
 	it("returns the same instance on repeated calls (singleton)", async () => {
 		process.env.PUBLIC_URL = "http://localhost:3000";
 		const { getOAuthClient } = await import("./client");

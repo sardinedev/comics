@@ -68,7 +68,8 @@ export async function getOAuthClient(): Promise<NodeOAuthClient> {
 	// Production: confidential client authenticated via private_key_jwt.
 	// The PDS fetches /client-metadata.json — built from the same
 	// loadProductionOAuthConfig() — to verify the public key before issuing tokens.
-	const { clientMetadata, privateJwk } = loadProductionOAuthConfig();
+	const { clientMetadata, privateJwk } =
+		loadProductionOAuthConfig(clientOrigin);
 	const privateKey = await JoseKey.fromImportable(privateJwk);
 
 	_client = new NodeOAuthClient({

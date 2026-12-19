@@ -2,7 +2,7 @@ import type { Jwk } from "@atproto/jwk-jose";
 import type { OAuthClientMetadataInput } from "@atproto/oauth-client-node";
 import { env } from "@lib/env";
 
-export const CLIENT_METADATA_PATH = "/client-metadata.json";
+const CLIENT_METADATA_PATH = "/client-metadata.json";
 export const OAUTH_CALLBACK_PATH = "/oauth/callback";
 export const OAUTH_SCOPE = "atproto";
 
@@ -29,7 +29,7 @@ export class OAuthConfigError extends Error {
 	override name = "OAuthConfigError";
 }
 
-export type OAuthClientOrigin =
+type OAuthClientOrigin =
 	/** `https://` — confidential client serving /client-metadata.json. */
 	| { mode: "production"; publicUrl: string }
 	/** `http://` loopback — public client using the ATProto localhost exception. */
@@ -64,13 +64,25 @@ export function resolveClientOrigin(
 	);
 }
 
+function logMissingKeyHelp(): void {
+	console.error("\n[auth] ATPROTO_PRIVATE_KEY_JWK is not set.");
+	console.error(
+		"[auth] Generate the ES256 private JWK locally and set it in your environment.",
+	);
+	console.error(
+		"[auth] Do not copy a private key from application logs. See docs/AUTH.md for the required format and setup steps.\n",
+	);
+}
+
 /**
  * Parses the ATPROTO_PRIVATE_KEY_JWK value, adding a default `kid` when absent.
  * The returned JWK contains private material — never log or publish it.
  */
 export function parsePrivateJwk(rawKey: string | undefined): Jwk {
-	if (!rawKey)
+	if (!rawKey) {
+		logMissingKeyHelp();
 		throw new OAuthConfigError("ATPROTO_PRIVATE_KEY_JWK not configured");
+	}
 
 	let parsed: unknown;
 	try {
@@ -118,38 +130,28 @@ export function buildProductionClientMetadata(
 	};
 }
 
-function logMissingKeyHelp(): void {
-	console.error("\n[auth] ATPROTO_PRIVATE_KEY_JWK is not set.");
-	console.error(
-		"[auth] Generate the ES256 private JWK locally and set it in your environment.",
-	);
-	console.error(
-		"[auth] Do not copy a private key from application logs. See docs/AUTH.md for the required format and setup steps.\n",
-	);
-}
-
-export type ProductionOAuthConfig = {
+type ProductionOAuthConfig = {
 	clientMetadata: OAuthClientMetadataInput;
 	/** Signing key for the client keyset. Never log or publish. */
 	privateJwk: Jwk;
 };
 
 /**
- * Reads PUBLIC_URL and ATPROTO_PRIVATE_KEY_JWK and builds the production
- * client configuration. Throws OAuthConfigError when either is missing or
- * invalid, or when PUBLIC_URL is a local (non-https) origin.
+ * Builds the production client configuration from ATPROTO_PRIVATE_KEY_JWK and
+ * PUBLIC_URL (resolved from env unless the caller already resolved it).
+ * Throws OAuthConfigError when either is missing or invalid, or when the
+ * origin is local (non-https).
  */
-export function loadProductionOAuthConfig(): ProductionOAuthConfig {
-	const origin = resolveClientOrigin(env("PUBLIC_URL"));
+export function loadProductionOAuthConfig(
+	origin: OAuthClientOrigin = resolveClientOrigin(env("PUBLIC_URL")),
+): ProductionOAuthConfig {
 	if (origin.mode !== "production") {
 		throw new OAuthConfigError(
 			"Production OAuth client metadata requires an https:// PUBLIC_URL",
 		);
 	}
 
-	const rawKey = env("ATPROTO_PRIVATE_KEY_JWK");
-	if (!rawKey) logMissingKeyHelp();
-	const privateJwk = parsePrivateJwk(rawKey);
+	const privateJwk = parsePrivateJwk(env("ATPROTO_PRIVATE_KEY_JWK"));
 	return {
 		clientMetadata: buildProductionClientMetadata(
 			origin.publicUrl,

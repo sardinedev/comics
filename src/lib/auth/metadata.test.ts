@@ -1,5 +1,10 @@
 import type { Jwk } from "@atproto/jwk-jose";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	PRIVATE_JWK_FIELDS,
+	PUBLIC_JWK_MEMBERS,
+	syntheticPrivateJwk,
+} from "@util/mocks/atprotoPrivateJwk.mock";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	buildProductionClientMetadata,
 	loadProductionOAuthConfig,
@@ -9,22 +14,9 @@ import {
 	toPublicJwk,
 } from "./metadata";
 
-// Synthetic, non-functional key material — every private member is present so
-// the projection is checked against all of them, not just EC's `d`.
 const PRIVATE_JWK = {
-	kty: "EC",
-	crv: "P-256",
-	x: "synthetic-x",
-	y: "synthetic-y",
+	...syntheticPrivateJwk,
 	kid: "synthetic-kid",
-	d: "private-d",
-	p: "private-p",
-	q: "private-q",
-	dp: "private-dp",
-	dq: "private-dq",
-	qi: "private-qi",
-	oth: [{ r: "private-r", d: "private-oth-d", t: "private-t" }],
-	k: "private-k",
 } as unknown as Jwk;
 
 describe("resolveClientOrigin", () => {
@@ -73,22 +65,22 @@ describe("resolveClientOrigin", () => {
 });
 
 describe("parsePrivateJwk", () => {
-	it("requires a value", () => {
+	it("requires a value and logs setup help, not a key", () => {
+		const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
 		expect(() => parsePrivateJwk(undefined)).toThrow(
 			"ATPROTO_PRIVATE_KEY_JWK not configured",
 		);
+		expect(consoleSpy).toHaveBeenCalledWith(
+			expect.stringContaining("ATPROTO_PRIVATE_KEY_JWK is not set"),
+		);
+		consoleSpy.mockRestore();
 	});
 
 	it("rejects invalid JSON without echoing the value", () => {
-		const error = (() => {
-			try {
-				parsePrivateJwk('{"d":"secret-scalar"');
-			} catch (e) {
-				return e as Error;
-			}
-		})();
-		expect(error).toBeInstanceOf(OAuthConfigError);
-		expect(error?.message).toBe("ATPROTO_PRIVATE_KEY_JWK is not valid JSON");
+		expect(() => parsePrivateJwk('{"d":"secret-scalar"')).toThrow(
+			new OAuthConfigError("ATPROTO_PRIVATE_KEY_JWK is not valid JSON"),
+		);
 	});
 
 	it.each(["null", "[]", '"key"', "42"])(
@@ -111,16 +103,10 @@ describe("toPublicJwk", () => {
 	it("removes every private JWK member and keeps the public ones", () => {
 		const publicJwk = toPublicJwk(PRIVATE_JWK);
 
-		for (const field of ["d", "p", "q", "dp", "dq", "qi", "oth", "k"]) {
+		for (const field of PRIVATE_JWK_FIELDS) {
 			expect(publicJwk).not.toHaveProperty(field);
 		}
-		expect(publicJwk).toEqual({
-			kty: "EC",
-			crv: "P-256",
-			x: "synthetic-x",
-			y: "synthetic-y",
-			kid: "synthetic-kid",
-		});
+		expect(publicJwk).toEqual({ ...PUBLIC_JWK_MEMBERS, kid: "synthetic-kid" });
 		expect(JSON.stringify(publicJwk)).not.toContain("private-");
 	});
 
@@ -154,44 +140,35 @@ describe("buildProductionClientMetadata", () => {
 });
 
 describe("loadProductionOAuthConfig", () => {
-	beforeEach(() => {
-		vi.spyOn(console, "error").mockImplementation(() => {});
-	});
-
 	afterEach(() => {
 		vi.unstubAllEnvs();
-		vi.restoreAllMocks();
 	});
 
-	it("returns public-only metadata alongside the private signing key", () => {
+	it("pairs the published metadata with the private signing key", () => {
 		vi.stubEnv("PUBLIC_URL", "https://comics.example.test");
 		vi.stubEnv("ATPROTO_PRIVATE_KEY_JWK", JSON.stringify(PRIVATE_JWK));
 
 		const { clientMetadata, privateJwk } = loadProductionOAuthConfig();
 
 		expect(privateJwk).toEqual(PRIVATE_JWK);
-		expect(clientMetadata.jwks).toEqual({ keys: [toPublicJwk(PRIVATE_JWK)] });
-		expect(JSON.stringify(clientMetadata)).not.toContain("private-");
+		expect(clientMetadata).toEqual(
+			buildProductionClientMetadata(
+				"https://comics.example.test",
+				toPublicJwk(PRIVATE_JWK),
+			),
+		);
 	});
 
 	it("refuses to build production metadata for a local origin", () => {
-		vi.stubEnv("PUBLIC_URL", "http://localhost:4321");
 		vi.stubEnv("ATPROTO_PRIVATE_KEY_JWK", JSON.stringify(PRIVATE_JWK));
 
-		expect(() => loadProductionOAuthConfig()).toThrow(
+		expect(() =>
+			loadProductionOAuthConfig({
+				mode: "local",
+				origin: "http://localhost:4321",
+			}),
+		).toThrow(
 			"Production OAuth client metadata requires an https:// PUBLIC_URL",
-		);
-	});
-
-	it("logs setup help, not a generated key, when the JWK is missing", () => {
-		vi.stubEnv("PUBLIC_URL", "https://comics.example.test");
-		vi.stubEnv("ATPROTO_PRIVATE_KEY_JWK", "");
-
-		expect(() => loadProductionOAuthConfig()).toThrow(
-			"ATPROTO_PRIVATE_KEY_JWK not configured",
-		);
-		expect(console.error).toHaveBeenCalledWith(
-			expect.stringContaining("ATPROTO_PRIVATE_KEY_JWK is not set"),
 		);
 	});
 });
