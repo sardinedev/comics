@@ -9,8 +9,7 @@
 		"dev": "astro dev --host",
 		"start": "astro dev",
 		"start:prod": "node ./dist/server/entry.mjs",
-		"type:check": "astro check",
-		"type:check:tsc": "tsc --noEmit",
+		"type:check": "astro sync && tsc --noEmit --runExternalCode",
 		"build": "astro build && npx esbuild src/data/sync/sync-mylar-to-elastic.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/sync/sync-mylar-to-elastic.mjs",
 		"sync": "node --env-file=.env.local --import tsx/esm src/data/sync/sync-mylar-to-elastic.ts",
 		"preview": "npx wrangler pages dev ./dist",
@@ -42,14 +41,14 @@
 		"thumbhash": "^0.1.1"
 	},
 	"devDependencies": {
-		"@astrojs/check": "0.9.12",
+		"@astrojs/ts-content-mapper": "0.2.1",
 		"@biomejs/biome": "2.6.10",
 		"@vitest/browser-playwright": "5.1.2",
 		"@vitest/coverage-v8": "5.1.2",
 		"esbuild": "0.28.2",
 		"playwright": "1.66.0",
 		"tsx": "4.23.15",
-		"typescript": "6.0.3",
+		"typescript": "7.1.2",
 		"vitest": "5.1.2",
 		"vitest-browser-preact": "2.0.0"
 	}
