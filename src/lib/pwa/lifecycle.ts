@@ -2,11 +2,7 @@
 export type OfflineShellStatus = "preparing" | "ready" | "failed";
 
 export type PwaUiStatus =
-	| "offline"
-	| "preparing"
-	| "ready"
-	| "failed"
-	| "unavailable";
+	"offline" | "preparing" | "ready" | "failed" | "unavailable";
 
 export interface PwaUiStateInput {
 	online: boolean;
