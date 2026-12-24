@@ -23,10 +23,7 @@ export const COMICVINE_TIMEOUT_MS = 8_000;
 
 /** Why a Comic Vine request produced no usable data. */
 export type ComicvineFailure =
-	| "timeout"
-	| "rate-limited"
-	| "not-found"
-	| "unavailable";
+	"timeout" | "rate-limited" | "not-found" | "unavailable";
 
 /**
  * A Comic Vine request that failed, as opposed to one that matched nothing.
@@ -50,8 +47,7 @@ export function comicvineFailure(error: unknown): ComicvineFailure {
 
 /** Comic Vine data, or why it is missing. A failure is never an empty result. */
 export type ComicvineSettled<T> =
-	| { data: T; error: null }
-	| { data: null; error: ComicvineFailure };
+	{ data: T; error: null } | { data: null; error: ComicvineFailure };
 
 /** Resolves a Comic Vine call so one failed page section never rejects the page. */
 export function settleComicvine<T>(

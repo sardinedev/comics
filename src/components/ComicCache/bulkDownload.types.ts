@@ -14,10 +14,7 @@ export type BulkDownloadProps = {
  * retried.
  */
 export type DownloadPhase =
-	| "checking"
-	| "check-failed"
-	| "idle"
-	| "downloading";
+	"checking" | "check-failed" | "idle" | "downloading";
 
 /** Text shown for the primary cache action inside the options menu. */
 export type DownloadActionCopy = {

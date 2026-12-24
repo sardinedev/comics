@@ -5,10 +5,7 @@ import { flagIfSessionExpired } from "@stores/offline.store";
  * browsable here once the scheduled sync indexes it.
  */
 export type AddSeriesResult =
-	| "accepted"
-	| "already-added"
-	| "failed"
-	| "auth-required";
+	"accepted" | "already-added" | "failed" | "auth-required";
 
 const ENDPOINT = "/api/library/add";
 

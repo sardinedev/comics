@@ -15,10 +15,7 @@ export type SaveReadingProgressInput = {
 
 /** Why a single progress request did not store progress on the server. */
 export type ProgressSendFailure =
-	| "retry"
-	| "offline"
-	| "auth-required"
-	| "rejected";
+	"retry" | "offline" | "auth-required" | "rejected";
 
 type PushOutcome = "settled" | Exclude<ProgressSendFailure, "rejected">;
 
